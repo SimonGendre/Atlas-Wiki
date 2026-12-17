@@ -10,6 +10,7 @@ import (
 
 	"worldbuilding-app/api/internal/auth"
 	"worldbuilding-app/api/internal/config"
+	"worldbuilding-app/api/internal/logger"
 )
 
 type Server struct {
@@ -17,14 +18,22 @@ type Server struct {
 	Cfg      config.Config
 	Auth     *auth.Manager
 	StaticFS fs.FS
+	Log      *logger.Logger
 }
 
-func NewServer(db *sql.DB, cfg config.Config, staticFS fs.FS) *Server {
+func NewServer(db *sql.DB, cfg config.Config, staticFS fs.FS, log *logger.Logger) *Server {
 	return &Server{
 		DB:       db,
 		Cfg:      cfg,
-		Auth:     auth.NewManager(cfg),
+		Auth:     auth.NewManager(cfg, log),
 		StaticFS: staticFS,
+		Log:      log,
+	}
+}
+
+func (s *Server) audit(action, msg string, kv ...any) {
+	if s.Log != nil {
+		s.Log.Info(action, msg, kv...)
 	}
 }
 
@@ -39,13 +48,15 @@ func (s *Server) Routes() http.Handler {
 	// Protected API routes
 	api := http.NewServeMux()
 
-	// Worlds
+	// Worlds & shared property keys
 	api.HandleFunc("GET /api/v1/worlds", s.listWorlds)
 	api.HandleFunc("POST /api/v1/worlds", s.createWorld)
 	api.HandleFunc("PATCH /api/v1/worlds/{id}", s.updateWorld)
 	api.HandleFunc("DELETE /api/v1/worlds/{id}", s.deleteWorld)
+	api.HandleFunc("GET /api/v1/worlds/{id}/property-keys", s.listPropertyKeys)
+	api.HandleFunc("POST /api/v1/worlds/{id}/property-keys", s.createPropertyKey)
 
-	// Entries & Tree & Context
+	// Entries & Tree & Context & PDF Export
 	api.HandleFunc("GET /api/v1/worlds/{id}/tree", s.getWorldTree)
 	api.HandleFunc("POST /api/v1/worlds/{id}/entries", s.createEntry)
 	api.HandleFunc("GET /api/v1/entries/{id}", s.getEntry)
@@ -53,13 +64,15 @@ func (s *Server) Routes() http.Handler {
 	api.HandleFunc("DELETE /api/v1/entries/{id}", s.deleteEntry)
 	api.HandleFunc("POST /api/v1/entries/{id}/move", s.moveEntry)
 	api.HandleFunc("GET /api/v1/entries/{id}/context", s.getEntryContext)
+	api.HandleFunc("GET /api/v1/entries/{id}/export.pdf", s.exportEntryPDF)
 
-	// Journals
+	// Journals & PDF Export
 	api.HandleFunc("GET /api/v1/worlds/{id}/journals", s.listJournals)
 	api.HandleFunc("POST /api/v1/worlds/{id}/journals", s.createJournal)
 	api.HandleFunc("GET /api/v1/journals/{id}", s.getJournal)
 	api.HandleFunc("PATCH /api/v1/journals/{id}", s.updateJournal)
 	api.HandleFunc("DELETE /api/v1/journals/{id}", s.deleteJournal)
+	api.HandleFunc("GET /api/v1/journals/{id}/export.pdf", s.exportJournalPDF)
 
 	// Maps & Pins
 	api.HandleFunc("POST /api/v1/entries/{id}/map", s.attachEntryMap)
@@ -73,7 +86,7 @@ func (s *Server) Routes() http.Handler {
 	api.HandleFunc("POST /api/v1/worlds/{id}/assets", s.uploadAsset)
 	api.HandleFunc("GET /api/v1/assets/{id}", s.serveAsset)
 
-	// Search & Export
+	// Search & World Backup ZIP
 	api.HandleFunc("GET /api/v1/worlds/{id}/search", s.searchWorld)
 	api.HandleFunc("GET /api/v1/worlds/{id}/export.zip", s.exportWorldZip)
 

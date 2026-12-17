@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowLeft,
+  ArrowRight,
   Compass,
   FileDown,
   Globe2,
@@ -30,7 +32,6 @@ import type {
   World,
 } from './types';
 import { api } from './api';
-import { exportEntryToPdf } from './pdfExport';
 import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { WikiEditor } from './components/WikiEditor';
 import { MapCanvas } from './components/MapCanvas';
@@ -48,17 +49,30 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  // Initial URL deep-link params (used when opening links from exported PDFs or refreshing)
-  const initialParamsRef = useRef<{ world?: string; entry?: string; journal?: string }>(
-    (() => {
-      const sp = new URLSearchParams(window.location.search);
-      return {
-        world: sp.get('world') || undefined,
-        entry: sp.get('entry') || undefined,
-        journal: sp.get('journal') || undefined,
-      };
-    })()
-  );
+  // Parse URL params for deep linking & browser back/forward history
+  const parseLocationParams = () => {
+    const sp = new URLSearchParams(window.location.search);
+    const viewParam = sp.get('view');
+    const secParam = sp.get('section');
+    const journalParam = sp.get('journal') || undefined;
+    return {
+      world: sp.get('world') || undefined,
+      entry: sp.get('entry') || undefined,
+      journal: journalParam,
+      view: (viewParam === 'current' ? 'current' : 'global') as ViewMode,
+      section: (
+        secParam === 'journals' || journalParam
+          ? 'journals'
+          : secParam === 'maps'
+            ? 'maps'
+            : 'wiki'
+      ) as SectionMode,
+    };
+  };
+
+  const initialParamsRef = useRef(parseLocationParams());
+  const isPoppingHistoryRef = useRef(false);
+  const hasHydratedUrlRef = useRef(false);
 
   const [worlds, setWorlds] = useState<World[]>([]);
   const [activeWorldId, setActiveWorldId] = useState<string>('');
@@ -66,10 +80,8 @@ export default function App() {
   const [newWorldName, setNewWorldName] = useState('');
   const [newWorldDesc, setNewWorldDesc] = useState('');
 
-  const [viewMode, setViewMode] = useState<ViewMode>('global');
-  const [section, setSection] = useState<SectionMode>(() =>
-    initialParamsRef.current.journal ? 'journals' : 'wiki'
-  );
+  const [viewMode, setViewMode] = useState<ViewMode>(() => initialParamsRef.current.view);
+  const [section, setSection] = useState<SectionMode>(() => initialParamsRef.current.section);
   const [entries, setEntries] = useState<EntrySummary[]>([]);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(
     () => initialParamsRef.current.entry || null
@@ -81,13 +93,15 @@ export default function App() {
     () => initialParamsRef.current.journal || null
   );
 
+  const [propertyKeys, setPropertyKeys] = useState<string[]>([]);
   const [savingEntry, setSavingEntry] = useState(false);
   const [dirtyEntry, setDirtyEntry] = useState(false);
   const [uploadingMap, setUploadingMap] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
-  // New property draft
-  const [propKey, setPropKey] = useState('');
+  // Reusable property selector draft
+  const [selectedPropKey, setSelectedPropKey] = useState<string>('');
+  const [customPropKey, setCustomPropKey] = useState<string>('');
   const [propVal, setPropVal] = useState('');
   const mapUploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -150,11 +164,23 @@ export default function App() {
     });
   }, []);
 
+  const loadPropertyKeys = useCallback(async (worldId: string) => {
+    if (!worldId) return;
+    try {
+      const keys = await api.listPropertyKeys(worldId);
+      setPropertyKeys(keys);
+      setSelectedPropKey((cur) => (cur ? cur : keys[0] || '__custom__'));
+    } catch {
+      setPropertyKeys([]);
+    }
+  }, []);
+
   useEffect(() => {
     if (activeWorldId) {
       void loadTree(activeWorldId);
+      void loadPropertyKeys(activeWorldId);
     }
-  }, [activeWorldId, loadTree]);
+  }, [activeWorldId, loadTree, loadPropertyKeys]);
 
   const loadActiveEntry = useCallback(async (entryId: string | null) => {
     if (!entryId) {
@@ -182,23 +208,62 @@ export default function App() {
     void loadActiveEntry(selectedEntryId);
   }, [selectedEntryId, loadActiveEntry]);
 
-  // Keep URL synced for clean refresh & shareable deep links
+  // Listen to browser Back / Forward (Alt+Left / Alt+Right)
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseLocationParams();
+      isPoppingHistoryRef.current = true;
+      if (next.world) setActiveWorldId(next.world);
+      setViewMode(next.view);
+      setSection(next.section);
+      setSelectedEntryId(next.entry || null);
+      setSelectedJournalId(next.journal || null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Push browser history entries whenever navigation state changes
   useEffect(() => {
     if (!activeWorldId) return;
     const url = new URL(window.location.href);
     url.searchParams.set('world', activeWorldId);
-    if (section === 'journals' && selectedJournalId) {
-      url.searchParams.set('journal', selectedJournalId);
-      url.searchParams.delete('entry');
-    } else if (selectedEntryId) {
-      url.searchParams.set('entry', selectedEntryId);
-      url.searchParams.delete('journal');
+    url.searchParams.set('view', viewMode);
+    url.searchParams.set('section', section);
+    if (section === 'journals') {
+      if (selectedJournalId) {
+        url.searchParams.set('journal', selectedJournalId);
+      } else {
+        url.searchParams.delete('journal');
+      }
+      if (selectedEntryId) {
+        url.searchParams.set('entry', selectedEntryId);
+      } else {
+        url.searchParams.delete('entry');
+      }
     } else {
-      url.searchParams.delete('entry');
       url.searchParams.delete('journal');
+      if (selectedEntryId) {
+        url.searchParams.set('entry', selectedEntryId);
+      } else {
+        url.searchParams.delete('entry');
+      }
     }
-    window.history.replaceState(null, '', url.toString());
-  }, [activeWorldId, selectedEntryId, selectedJournalId, section]);
+
+    const nextHref = url.toString();
+    if (isPoppingHistoryRef.current) {
+      isPoppingHistoryRef.current = false;
+      return;
+    }
+    if (!hasHydratedUrlRef.current) {
+      hasHydratedUrlRef.current = true;
+      window.history.replaceState(null, '', nextHref);
+      return;
+    }
+    if (nextHref !== window.location.href) {
+      window.history.pushState(null, '', nextHref);
+    }
+  }, [activeWorldId, viewMode, section, selectedEntryId, selectedJournalId]);
 
   const activeWorldName = worlds.find((w) => w.id === activeWorldId)?.name || 'Atlas Wiki';
 
@@ -305,14 +370,25 @@ export default function App() {
     await Promise.all([loadTree(activeWorldId), loadActiveEntry(activeEntry.id)]);
   };
 
-  const handleAddProperty = (e: React.FormEvent) => {
+  const handleAddProperty = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeEntry || !propKey.trim()) return;
+    if (!activeEntry) return;
+    const key = (selectedPropKey === '__custom__' ? customPropKey : selectedPropKey).trim();
+    if (!key) return;
+    if (activeWorldId && !propertyKeys.includes(key)) {
+      try {
+        await api.createPropertyKey(activeWorldId, key);
+        await loadPropertyKeys(activeWorldId);
+      } catch {
+        // non-blocking: saving the entry also registers keys on the server
+      }
+      setSelectedPropKey(key);
+    }
     setActiveEntry({
       ...activeEntry,
-      properties: { ...activeEntry.properties, [propKey.trim()]: propVal.trim() },
+      properties: { ...activeEntry.properties, [key]: propVal.trim() },
     });
-    setPropKey('');
+    setCustomPropKey('');
     setPropVal('');
     setDirtyEntry(true);
   };
@@ -408,6 +484,25 @@ export default function App() {
           >
             <Plus size={13} /> World
           </button>
+
+          <div className="history-nav" aria-label="History Navigation">
+            <button
+              type="button"
+              className="btn btn-icon"
+              onClick={() => window.history.back()}
+              title="Back (Alt+Left)"
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-icon"
+              onClick={() => window.history.forward()}
+              title="Forward (Alt+Right)"
+            >
+              <ArrowRight size={14} />
+            </button>
+          </div>
         </div>
 
         {/* Prominent 2 First-Class Views Switcher */}
@@ -510,6 +605,7 @@ export default function App() {
                     worldName={activeWorldName}
                     entries={entries}
                     initialJournalId={selectedJournalId}
+                    onSelectJournalId={setSelectedJournalId}
                     onNavigateEntry={navigateToEntry}
                     onJournalsMutated={() => void loadActiveEntry(selectedEntryId)}
                   />
@@ -573,22 +669,14 @@ export default function App() {
 
                     <div style={{ flex: 1 }} />
 
-                    <button
-                      type="button"
+                    <a
                       className="btn btn-sm"
-                      title="Export current page with clickable links to related entries as PDF"
-                      onClick={() =>
-                        exportEntryToPdf({
-                          worldId: activeWorldId,
-                          worldName: activeWorldName,
-                          entry: activeEntry,
-                          context: entryContext,
-                          entries,
-                        })
-                      }
+                      href={api.entryPdfUrl(activeEntry.id)}
+                      style={{ textDecoration: 'none' }}
+                      title="Download print-ready A4 PDF of this entry with clickable links to related entries"
                     >
                       <FileDown size={13} /> Export PDF
-                    </button>
+                    </a>
 
                     <button
                       type="button"
@@ -608,7 +696,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Lightweight Key-Value Properties */}
+                  {/* Shared World-Level Property Selector */}
                   <div className="props-box">
                     <form
                       onSubmit={handleAddProperty}
@@ -617,12 +705,28 @@ export default function App() {
                       <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
                         Properties:
                       </span>
-                      <input
-                        className="meta-input"
-                        placeholder="Key (e.g. faction)"
-                        value={propKey}
-                        onChange={(e) => setPropKey(e.target.value)}
-                      />
+                      <select
+                        className="meta-select"
+                        value={selectedPropKey}
+                        onChange={(e) => setSelectedPropKey(e.target.value)}
+                        aria-label="Property Key"
+                      >
+                        {propertyKeys.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                        <option value="__custom__">+ Add new key...</option>
+                      </select>
+                      {selectedPropKey === '__custom__' && (
+                        <input
+                          className="meta-input"
+                          placeholder="New property name..."
+                          value={customPropKey}
+                          onChange={(e) => setCustomPropKey(e.target.value)}
+                          autoFocus
+                        />
+                      )}
                       <input
                         className="meta-input"
                         placeholder="Value"
@@ -630,7 +734,7 @@ export default function App() {
                         onChange={(e) => setPropVal(e.target.value)}
                       />
                       <button type="submit" className="btn btn-sm">
-                        <Plus size={12} /> Add
+                        <Plus size={12} /> Set
                       </button>
                     </form>
                     {Object.keys(activeEntry.properties || {}).length > 0 && (

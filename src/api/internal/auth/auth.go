@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"worldbuilding-app/api/internal/config"
+	"worldbuilding-app/api/internal/logger"
 )
 
 const sessionCookieName = "atlas_session"
@@ -21,10 +22,11 @@ const sessionTTL = 7 * 24 * time.Hour
 
 type Manager struct {
 	cfg config.Config
+	log *logger.Logger
 }
 
-func NewManager(cfg config.Config) *Manager {
-	return &Manager{cfg: cfg}
+func NewManager(cfg config.Config, log *logger.Logger) *Manager {
+	return &Manager{cfg: cfg, log: log}
 }
 
 func (m *Manager) VerifyPassword(password string) bool {
@@ -108,6 +110,9 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !m.VerifyPassword(body.Password) {
+		if m.log != nil {
+			m.log.Warn("auth.login", "Failed login attempt", "remote", r.RemoteAddr)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid credentials"})
@@ -124,6 +129,10 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+
+	if m.log != nil {
+		m.log.Info("auth.login", "User logged in", "remote", r.RemoteAddr)
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -142,6 +151,9 @@ func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+	if m.log != nil {
+		m.log.Info("auth.logout", "User logged out", "remote", r.RemoteAddr)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }

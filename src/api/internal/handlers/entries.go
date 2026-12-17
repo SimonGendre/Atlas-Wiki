@@ -106,6 +106,7 @@ func (s *Server) createEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	registerEntryPropertyKeys(tx, worldID, body.Properties, now)
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -116,6 +117,7 @@ func (s *Server) createEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("entry.create", "Created entry", "world_id", worldID, "entry_id", id, "title", title, "kind", kind)
 	writeJSON(w, http.StatusCreated, entry)
 }
 
@@ -197,6 +199,7 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	registerEntryPropertyKeys(tx, current.WorldID, current.Properties, current.UpdatedAt)
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -207,6 +210,7 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("entry.edit", "Updated entry", "world_id", current.WorldID, "entry_id", current.ID, "title", current.Title)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -241,6 +245,7 @@ func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("entry.delete", "Deleted entry", "entry_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -296,6 +301,7 @@ func (s *Server) moveEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("entry.move", "Moved entry", "entry_id", id, "title", updated.Title)
 	writeJSON(w, http.StatusOK, updated)
 }
 

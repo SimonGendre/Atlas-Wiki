@@ -91,6 +91,8 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.audit("world.backup", "Exported world backup ZIP", "world_id", worldID, "slug", world.Slug)
+
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-export.zip"`, world.Slug))
 

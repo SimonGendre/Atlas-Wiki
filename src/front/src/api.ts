@@ -53,6 +53,10 @@ export const api = {
     request<World>(`/api/v1/worlds/${id}`, jsonInit('PATCH', patch)),
   deleteWorld: (id: string) =>
     request<{ deleted: boolean }>(`/api/v1/worlds/${id}`, { method: 'DELETE' }),
+  listPropertyKeys: (worldId: string) =>
+    request<string[]>(`/api/v1/worlds/${worldId}/property-keys`),
+  createPropertyKey: (worldId: string, key: string) =>
+    request<{ key: string }>(`/api/v1/worlds/${worldId}/property-keys`, jsonInit('POST', { key })),
 
   // Entries & Tree & Context
   getWorldTree: (worldId: string) =>
@@ -166,7 +170,11 @@ export const api = {
   deletePin: (pinId: string) =>
     request<{ deleted: boolean }>(`/api/v1/pins/${pinId}`, { method: 'DELETE' }),
 
-  // Search
+  // Search & PDF export URLs
   searchWorld: (worldId: string, q: string) =>
     request<SearchResult[]>(`/api/v1/worlds/${worldId}/search?q=${encodeURIComponent(q)}`),
+  entryPdfUrl: (entryId: string) =>
+    `/api/v1/entries/${encodeURIComponent(entryId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
+  journalPdfUrl: (journalId: string) =>
+    `/api/v1/journals/${encodeURIComponent(journalId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
 };

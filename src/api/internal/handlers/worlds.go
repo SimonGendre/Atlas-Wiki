@@ -65,14 +65,27 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:   now,
 	}
 
-	if _, err := s.DB.Exec(`
+	tx, err := s.DB.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`
 		INSERT INTO worlds (id, slug, name, description, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, world.ID, world.Slug, world.Name, world.Description, world.CreatedAt, world.UpdatedAt); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	seedWorldPropertyKeys(tx, world.ID, now)
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
+	s.audit("world.create", "Created world", "world_id", world.ID, "name", world.Name)
 	writeJSON(w, http.StatusCreated, world)
 }
 
@@ -115,6 +128,7 @@ func (s *Server) updateWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.audit("world.edit", "Updated world", "world_id", current.ID, "name", current.Name)
 	writeJSON(w, http.StatusOK, current)
 }
 
@@ -146,5 +160,6 @@ func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.audit("world.delete", "Deleted world", "world_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

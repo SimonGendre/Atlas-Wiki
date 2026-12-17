@@ -96,6 +96,13 @@ button:disabled {
   gap: clamp(6px, 0.7vw, 10px);
 }
 
+.history-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -751,15 +758,23 @@ button:disabled {
 
 .pin-popover {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
   z-index: 600;
-  width: clamp(290px, 24vw, 360px);
+  width: clamp(270px, 24vw, 340px);
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 14px 16px;
   box-shadow: var(--shadow-md);
+}
+
+.pin-popover-above {
+  transform-origin: bottom center;
+}
+
+.pin-popover-below {
+  transform-origin: top center;
 }
 
 .pin-marker-dot {

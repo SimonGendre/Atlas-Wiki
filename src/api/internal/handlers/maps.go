@@ -28,6 +28,7 @@ func (s *Server) uploadAsset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.audit("asset.upload", "Uploaded asset", "world_id", worldID, "asset_id", asset.ID, "filename", asset.Filename, "bytes", asset.SizeBytes)
 	writeJSON(w, http.StatusCreated, asset)
 }
 
@@ -73,6 +74,7 @@ func (s *Server) attachEntryMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("map.attach", "Attached map to entry", "entry_id", entryID, "asset_id", assetID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -91,6 +93,7 @@ func (s *Server) detachEntryMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("map.detach", "Detached map from entry", "entry_id", entryID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -193,6 +196,7 @@ func (s *Server) createPin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("pin.create", "Created map pin", "map_entry_id", mapEntry.ID, "pin_id", id, "label", label)
 	writeJSON(w, http.StatusCreated, pin)
 }
 
@@ -275,6 +279,7 @@ func (s *Server) updatePin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("pin.edit", "Updated map pin", "pin_id", current.ID, "label", current.Label)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -290,6 +295,7 @@ func (s *Server) deletePin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "pin not found")
 		return
 	}
+	s.audit("pin.delete", "Deleted map pin", "pin_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpDown, Calendar, FileDown, Plus, Save, Trash2 } from 'lucide-react';
 import type { EntrySummary, Journal, Visibility } from '../types';
 import { api } from '../api';
-import { exportJournalToPdf } from '../pdfExport';
 import { WikiEditor } from './WikiEditor';
 
 interface JournalViewProps {
@@ -10,6 +9,7 @@ interface JournalViewProps {
   worldName: string;
   entries: EntrySummary[];
   initialJournalId?: string | null;
+  onSelectJournalId?: (journalId: string | null) => void;
   onNavigateEntry: (entryId: string) => void;
   onJournalsMutated: () => void;
 }
@@ -19,6 +19,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
   worldName,
   entries,
   initialJournalId,
+  onSelectJournalId,
   onNavigateEntry,
   onJournalsMutated,
 }) => {
@@ -27,12 +28,19 @@ export const JournalView: React.FC<JournalViewProps> = ({
   const [active, setActive] = useState<Journal | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const selectActive = (j: Journal | null) => {
+    setActive(j);
+    onSelectJournalId?.(j ? j.id : null);
+  };
+
   const loadJournals = async (sortOrder = order) => {
     const list = await api.listJournals(worldId, sortOrder);
     setJournals(list);
     if (initialJournalId) {
       const found = list.find((j) => j.id === initialJournalId);
-      if (found) setActive(found);
+      setActive(found || null);
+    } else {
+      setActive((cur) => (cur ? list.find((j) => j.id === cur.id) || null : null));
     }
   };
 
@@ -48,7 +56,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
         content_md: '',
       });
       await loadJournals();
-      setActive(created);
+      selectActive(created);
       onJournalsMutated();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Failed to create session');
@@ -80,7 +88,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
   const handleDelete = async (id: string) => {
     if (!confirm('Delete this session journal?')) return;
     await api.deleteJournal(id);
-    setActive(null);
+    selectActive(null);
     await loadJournals();
     onJournalsMutated();
   };
@@ -89,25 +97,18 @@ export const JournalView: React.FC<JournalViewProps> = ({
     return (
       <div className="editor-container">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <button type="button" className="btn btn-sm" onClick={() => setActive(null)}>
+          <button type="button" className="btn btn-sm" onClick={() => selectActive(null)}>
             <ArrowLeft size={14} /> Back to Journal Stream
           </button>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
+            <a
               className="btn btn-sm"
-              title="Export this session recap and its wiki links as PDF"
-              onClick={() =>
-                exportJournalToPdf({
-                  worldId,
-                  worldName,
-                  journal: active,
-                  entries,
-                })
-              }
+              href={api.journalPdfUrl(active.id)}
+              style={{ textDecoration: 'none' }}
+              title="Download print-ready PDF of this session recap with clickable wiki links"
             >
               <FileDown size={14} /> Export PDF
-            </button>
+            </a>
             <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(active.id)}>
               <Trash2 size={14} /> Delete
             </button>
@@ -233,7 +234,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
             .slice(0, 220);
 
           return (
-            <div key={j.id} className="journal-card" onClick={() => setActive(j)}>
+            <div key={j.id} className="journal-card" onClick={() => selectActive(j)}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span className="pill active">Session #{j.session_num}</span>

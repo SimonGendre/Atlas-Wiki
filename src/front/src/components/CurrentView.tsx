@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { Entry, EntryContext, EntrySummary } from '../types';
 import { markdownToHtml } from '../markdown';
-import { exportEntryToPdf } from '../pdfExport';
+import { api } from '../api';
 import { WikiEditor } from './WikiEditor';
 import { MapCanvas } from './MapCanvas';
 
@@ -135,22 +135,14 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
+              <a
                 className="btn btn-sm"
-                title="Export this entry and its related entry links as PDF"
-                onClick={() =>
-                  exportEntryToPdf({
-                    worldId,
-                    worldName,
-                    entry,
-                    context,
-                    entries,
-                  })
-                }
+                href={api.entryPdfUrl(entry.id)}
+                style={{ textDecoration: 'none' }}
+                title="Download print-ready A4 PDF of this entry with clickable links to related entries"
               >
                 <FileDown size={13} /> Export PDF
-              </button>
+              </a>
 
               {!quickEditing ? (
                 <button type="button" className="btn btn-sm" onClick={startEdit}>

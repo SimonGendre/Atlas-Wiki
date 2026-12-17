@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,18 +18,42 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+// LogFunc is an optional callback used to report database lifecycle/migration events.
+type LogFunc func(action, message string, kv ...any)
+
+var DefaultPropertyKeys = []string{
+	"aliases",
+	"status",
+	"faction",
+	"region",
+	"role",
+	"era",
+	"population",
+	"type",
+}
+
 // Open initializes the SQLite database in dataDir with WAL mode, foreign keys,
-// runs embedded migrations, and seeds an initial world if empty.
-func Open(dataDir string) (*sql.DB, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
+// integrity check, automatic pre-migration online backups, embedded migrations,
+// and initial starter seeding when empty.
+func Open(dataDir string, logFn LogFunc) (*sql.DB, error) {
+	emit := func(action, msg string, kv ...any) {
+		if logFn != nil {
+			logFn(action, msg, kv...)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(dataDir, "uploads"), 0o755); err != nil {
-		return nil, fmt.Errorf("create uploads dir: %w", err)
+
+	for _, sub := range []string{"", "uploads", "backups", "logs"} {
+		dir := filepath.Join(dataDir, sub)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create dir %s: %w", dir, err)
+		}
 	}
 
 	dbPath := filepath.Join(dataDir, "worldbuilder.db")
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)", dbPath)
+	_, statErr := os.Stat(dbPath)
+	existedBefore := statErr == nil
+
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)", dbPath)
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -43,7 +68,21 @@ func Open(dataDir string) (*sql.DB, error) {
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 
-	if err := runMigrations(conn); err != nil {
+	// Quick integrity check on existing databases before touching schema
+	if existedBefore {
+		var check string
+		if err := conn.QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("sqlite integrity check failed: %w", err)
+		}
+		if strings.ToLower(check) != "ok" {
+			_ = conn.Close()
+			return nil, fmt.Errorf("sqlite integrity check reported corruption: %s", check)
+		}
+		emit("db.check", "SQLite quick_check passed", "db", dbPath)
+	}
+
+	if err := runMigrations(conn, dataDir, existedBefore, emit); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
@@ -53,10 +92,68 @@ func Open(dataDir string) (*sql.DB, error) {
 		return nil, fmt.Errorf("seed initial data: %w", err)
 	}
 
+	if err := backfillPropertyKeys(conn); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("backfill property keys: %w", err)
+	}
+
 	return conn, nil
 }
 
-func runMigrations(conn *sql.DB) error {
+// CreateSnapshot creates an atomic, WAL-safe online SQLite backup using VACUUM INTO.
+func CreateSnapshot(conn *sql.DB, dataDir, prefix string) (string, error) {
+	backupDir := filepath.Join(dataDir, "backups")
+	if err := os.MkdirAll(backupDir, 0o755); err != nil {
+		return "", err
+	}
+	ts := time.Now().UTC().Format("20060102-150405")
+	filename := fmt.Sprintf("%s-%s-worldbuilder.db", prefix, ts)
+	dest := filepath.Join(backupDir, filename)
+
+	// Escape single quotes in file path for SQLite VACUUM INTO literal.
+	escaped := strings.ReplaceAll(dest, "'", "''")
+	if _, err := conn.Exec(fmt.Sprintf(`VACUUM INTO '%s'`, escaped)); err != nil {
+		return "", fmt.Errorf("vacuum snapshot failed: %w", err)
+	}
+
+	pruneOldSnapshots(backupDir, prefix, 15)
+	return dest, nil
+}
+
+func pruneOldSnapshots(backupDir, prefix string, keep int) {
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		return
+	}
+	var matching []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), prefix+"-") && strings.HasSuffix(e.Name(), ".db") {
+			matching = append(matching, e.Name())
+		}
+	}
+	sort.Strings(matching)
+	if len(matching) <= keep {
+		return
+	}
+	for _, name := range matching[:len(matching)-keep] {
+		_ = os.Remove(filepath.Join(backupDir, name))
+	}
+}
+
+// CloseSafely flushes the WAL file cleanly before closing the DB connection.
+func CloseSafely(conn *sql.DB, logFn LogFunc) {
+	if conn == nil {
+		return
+	}
+	if _, err := conn.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil && logFn != nil {
+		logFn("db.shutdown", "WAL checkpoint warning", "error", err.Error())
+	} else if logFn != nil {
+		logFn("db.shutdown", "WAL checkpoint flushed cleanly")
+	}
+	_ = conn.Close()
+}
+
+func runMigrations(conn *sql.DB, dataDir string, existedBefore bool, emit LogFunc) error {
 	if _, err := conn.Exec(`
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -74,6 +171,7 @@ func runMigrations(conn *sql.DB) error {
 		return entries[i].Name() < entries[j].Name()
 	})
 
+	pending := make([]string, 0)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
@@ -83,10 +181,25 @@ func runMigrations(conn *sql.DB) error {
 		if err := conn.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, version).Scan(&exists); err != nil {
 			return err
 		}
-		if exists > 0 {
-			continue
+		if exists == 0 {
+			pending = append(pending, version)
 		}
+	}
 
+	if len(pending) == 0 {
+		return nil
+	}
+
+	// Before applying schema updates to an existing database, take an atomic snapshot!
+	if existedBefore {
+		snapPath, err := CreateSnapshot(conn, dataDir, "pre-migration")
+		if err != nil {
+			return fmt.Errorf("pre-migration backup failed (aborting migration to protect data): %w", err)
+		}
+		emit("db.backup", "Created pre-migration snapshot", "path", snapPath, "pending", strings.Join(pending, ","))
+	}
+
+	for _, version := range pending {
 		sqlBytes, err := migrationsFS.ReadFile("migrations/" + version)
 		if err != nil {
 			return err
@@ -106,6 +219,65 @@ func runMigrations(conn *sql.DB) error {
 		}
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+		emit("db.migrate", "Applied schema migration", "version", version)
+	}
+	return nil
+}
+
+// backfillPropertyKeys ensures every world has the default property keys plus any keys already used in its entries.
+func backfillPropertyKeys(conn *sql.DB) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	wRows, err := conn.Query(`SELECT id FROM worlds`)
+	if err != nil {
+		return err
+	}
+	worldIDs := make([]string, 0)
+	for wRows.Next() {
+		var wid string
+		if err := wRows.Scan(&wid); err == nil {
+			worldIDs = append(worldIDs, wid)
+		}
+	}
+	wRows.Close()
+
+	for _, wid := range worldIDs {
+		for _, k := range DefaultPropertyKeys {
+			_, _ = conn.Exec(
+				`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
+				wid, k, now,
+			)
+		}
+	}
+
+	eRows, err := conn.Query(`SELECT world_id, properties FROM entries WHERE properties IS NOT NULL AND properties != '' AND properties != '{}'`)
+	if err != nil {
+		return err
+	}
+	type pair struct{ worldID, raw string }
+	pairs := make([]pair, 0)
+	for eRows.Next() {
+		var p pair
+		if err := eRows.Scan(&p.worldID, &p.raw); err == nil {
+			pairs = append(pairs, p)
+		}
+	}
+	eRows.Close()
+
+	for _, p := range pairs {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(p.raw), &m); err != nil {
+			continue
+		}
+		for k := range m {
+			trimmed := strings.TrimSpace(k)
+			if trimmed != "" {
+				_, _ = conn.Exec(
+					`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
+					p.worldID, trimmed, now,
+				)
+			}
 		}
 	}
 	return nil

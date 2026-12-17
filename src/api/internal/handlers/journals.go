@@ -115,6 +115,7 @@ func (s *Server) createJournal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("journal.create", "Created journal session", "world_id", worldID, "journal_id", id, "session_num", sessionNum, "title", title)
 	writeJSON(w, http.StatusCreated, journal)
 }
 
@@ -210,6 +211,7 @@ func (s *Server) updateJournal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("journal.edit", "Updated journal session", "world_id", current.WorldID, "journal_id", current.ID, "title", current.Title)
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -244,6 +246,7 @@ func (s *Server) deleteJournal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.audit("journal.delete", "Deleted journal session", "journal_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 

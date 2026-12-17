@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   Crosshair,
   ExternalLink,
   Map as MapIcon,
   MapPin as MapPinIcon,
+  Pencil,
   Plus,
+  Save,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,6 +16,13 @@ import { api } from '../api';
 
 const PIN_CATEGORIES = ['location', 'city', 'landmark', 'npc', 'objective', 'danger', 'other'];
 const PIN_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#64748b'];
+
+interface AnchorPos {
+  left: number;
+  top: number;
+  placement: 'above' | 'below';
+  visible: boolean;
+}
 
 interface MapCanvasProps {
   worldId: string;
@@ -51,9 +60,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [placingMode, setPlacingMode] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [selectedPin, setSelectedPin] = useState<MapPin | null>(null);
+  const [editingPin, setEditingPin] = useState(false);
   const [draftCoord, setDraftCoord] = useState<{ x: number; y: number } | null>(null);
+  const [anchorPos, setAnchorPos] = useState<AnchorPos | null>(null);
 
-  // Draft pin form state
+  // Draft / Edit pin form state
   const [draftLabel, setDraftLabel] = useState('');
   const [draftTargetId, setDraftTargetId] = useState('');
   const [draftCreateNew, setDraftCreateNew] = useState(false);
@@ -77,11 +88,54 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return pins.filter((p) => p.category === categoryFilter);
   }, [pins, categoryFilter]);
 
+  const activeAnchorCoord = useMemo(() => {
+    if (draftCoord) return draftCoord;
+    if (selectedPin) return { x: selectedPin.x, y: selectedPin.y };
+    return null;
+  }, [draftCoord, selectedPin]);
+
+  const computeAnchorPosition = useCallback(
+    (coord: { x: number; y: number } | null, tallForm: boolean): AnchorPos | null => {
+      const map = mapRef.current;
+      if (!map || !coord) return null;
+      const lat = (1 - coord.y) * height;
+      const lng = coord.x * width;
+      const pt = map.latLngToContainerPoint([lat, lng]);
+      const size = map.getSize();
+      const popWidth = Math.min(340, Math.max(260, size.x - 24));
+      const halfW = popWidth / 2;
+      const estimatedH = tallForm ? 340 : 185;
+
+      const margin = 12;
+      const clampedLeft = Math.max(halfW + margin, Math.min(size.x - halfW - margin, pt.x));
+      const spaceAbove = pt.y;
+      const spaceBelow = size.y - pt.y;
+
+      let placement: 'above' | 'below' = 'above';
+      let top = pt.y - 18;
+      if (spaceAbove >= estimatedH + 24) {
+        placement = 'above';
+        top = pt.y - 18;
+      } else if (spaceBelow >= estimatedH + 24 || spaceBelow >= spaceAbove) {
+        placement = 'below';
+        top = pt.y + 18;
+      } else {
+        placement = 'above';
+        top = Math.max(margin + estimatedH, pt.y - 18);
+      }
+
+      const visible = pt.x >= -40 && pt.x <= size.x + 40 && pt.y >= -40 && pt.y <= size.y + 40;
+      return { left: clampedLeft, top, placement, visible };
+    },
+    [height, width]
+  );
+
   // Keep selectedPin fresh when pins reload
   useEffect(() => {
     if (!selectedPin) return;
     const updated = pins.find((p) => p.id === selectedPin.id) || null;
     setSelectedPin(updated);
+    if (!updated) setEditingPin(false);
   }, [pins, selectedPin]);
 
   // Initialize Leaflet map with CRS.Simple
@@ -118,20 +172,44 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     };
   }, [asset.id, asset.url, width, height]);
 
-  // Click-to-place handler
+  // Keep anchored popover synchronized with map pan/zoom/resize
+  useEffect(() => {
+    const map = mapRef.current;
+    const tall = Boolean(draftCoord) || editingPin;
+    const sync = () => {
+      setAnchorPos(computeAnchorPosition(activeAnchorCoord, tall));
+    };
+    sync();
+    if (!map) return;
+    map.on('move zoom resize', sync);
+    return () => {
+      map.off('move zoom resize', sync);
+    };
+  }, [activeAnchorCoord, editingPin, draftCoord, computeAnchorPosition]);
+
+  // Click handler: place new pin or dismiss open popover
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const onClick = (ev: L.LeafletMouseEvent) => {
-      if (!editable || !placingMode) return;
-      const nx = Math.max(0, Math.min(1, ev.latlng.lng / width));
-      const ny = Math.max(0, Math.min(1, 1 - ev.latlng.lat / height));
-      setDraftCoord({ x: nx, y: ny });
-      setDraftLabel('');
-      setDraftTargetId('');
-      setDraftCreateNew(false);
+      if (editable && placingMode) {
+        const nx = Math.max(0, Math.min(1, ev.latlng.lng / width));
+        const ny = Math.max(0, Math.min(1, 1 - ev.latlng.lat / height));
+        setDraftCoord({ x: nx, y: ny });
+        setDraftLabel('');
+        setDraftTargetId('');
+        setDraftCreateNew(false);
+        setDraftCategory('location');
+        setDraftColor('#3b82f6');
+        setDraftVisibility('private');
+        setSelectedPin(null);
+        setEditingPin(false);
+        return;
+      }
       setSelectedPin(null);
+      setEditingPin(false);
+      setDraftCoord(null);
     };
 
     map.on('click', onClick);
@@ -140,7 +218,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     };
   }, [editable, placingMode, width, height]);
 
-  // Render pins on layer
+  // Render pins on layer (draggable when editable)
   useEffect(() => {
     const layer = markersLayerRef.current;
     const map = mapRef.current;
@@ -156,16 +234,36 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       const icon = L.divIcon({
         className: 'atlas-pin-wrapper',
         html: `<div class="pin-marker-dot ${isFocused ? 'focused' : ''}" style="background:${pin.color || '#3b82f6'}" title="${pin.label.replace(/"/g, '&quot;')}">${initial}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
       });
 
-      const marker = L.marker([lat, lng], { icon });
+      const marker = L.marker([lat, lng], { icon, draggable: editable });
       marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         setDraftCoord(null);
+        setEditingPin(false);
         setSelectedPin(pin);
       });
+
+      if (editable) {
+        marker.on('dragend', async () => {
+          const pos = marker.getLatLng();
+          const nx = Math.max(0, Math.min(1, pos.lng / width));
+          const ny = Math.max(0, Math.min(1, 1 - pos.lat / height));
+          try {
+            const updated = await api.updatePin(pin.id, { x: nx, y: ny });
+            if (selectedPin?.id === pin.id) {
+              setSelectedPin(updated);
+            }
+            onPinsChanged();
+          } catch (err) {
+            alert(err instanceof Error ? err.message : 'Failed to move pin');
+            onPinsChanged();
+          }
+        });
+      }
+
       marker.addTo(layer);
     }
 
@@ -177,7 +275,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         map.setView([lat, lng], Math.max(map.getZoom(), 0), { animate: true });
       }
     }
-  }, [visiblePins, pins, focusedPinId, selectedPin?.id, width, height]);
+  }, [visiblePins, pins, focusedPinId, selectedPin?.id, editable, width, height, onPinsChanged]);
 
   const resetView = () => {
     const map = mapRef.current;
@@ -188,7 +286,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     ]);
   };
 
-  const handleSavePin = async (e: React.FormEvent) => {
+  const beginEditPin = (pin: MapPin) => {
+    setDraftLabel(pin.label);
+    setDraftTargetId(pin.target_entry_id || '');
+    setDraftCategory(pin.category || 'location');
+    setDraftColor(pin.color || '#3b82f6');
+    setDraftVisibility(pin.visibility || 'private');
+    setEditingPin(true);
+  };
+
+  const handleSaveNewPin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftCoord) return;
     setSavingPin(true);
@@ -229,16 +336,49 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   };
 
+  const handleSaveEditedPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedPin) return;
+    setSavingPin(true);
+    try {
+      const updated = await api.updatePin(selectedPin.id, {
+        label: draftLabel.trim() || selectedPin.label,
+        target_entry_id: draftTargetId || null,
+        clear_target: !draftTargetId,
+        category: draftCategory,
+        color: draftColor,
+        visibility: draftVisibility,
+      });
+      setSelectedPin(updated);
+      setEditingPin(false);
+      onPinsChanged();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to update pin');
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
   const handleDeletePin = async (pinId: string) => {
     if (!confirm('Delete this map pin?')) return;
     try {
       await api.deletePin(pinId);
       setSelectedPin(null);
+      setEditingPin(false);
       onPinsChanged();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Failed to delete pin');
     }
   };
+
+  const popoverStyle: React.CSSProperties | undefined = anchorPos
+    ? {
+        left: `${anchorPos.left}px`,
+        top: `${anchorPos.top}px`,
+        transform: anchorPos.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+        display: anchorPos.visible ? 'block' : 'none',
+      }
+    : undefined;
 
   return (
     <div
@@ -250,11 +390,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       }}
     >
       <div className="map-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <MapIcon size={15} />
           <strong style={{ fontSize: 13 }}>{mapTitle}</strong>
           <span className="muted" style={{ fontSize: 12 }}>
-            ({visiblePins.length} {visiblePins.length === 1 ? 'pin' : 'pins'})
+            ({visiblePins.length} {visiblePins.length === 1 ? 'pin' : 'pins'}
+            {editable ? ' · drag pins to move' : ''})
           </span>
         </div>
 
@@ -292,6 +433,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
               onClick={() => {
                 setPlacingMode((v) => !v);
                 setDraftCoord(null);
+                setSelectedPin(null);
+                setEditingPin(false);
               }}
             >
               <Plus size={13} /> {placingMode ? 'Click Map to Place...' : 'Place Pin'}
@@ -306,77 +449,203 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       >
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
-        {selectedPin && (
-          <div className="pin-popover">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: 99,
-                      background: selectedPin.color,
-                      display: 'inline-block',
-                    }}
-                  />
-                  <strong>{selectedPin.label}</strong>
+        {/* Selected Pin Info OR Inline Edit Popover (anchored above/below pin) */}
+        {selectedPin && popoverStyle && (
+          <div
+            className={`pin-popover ${anchorPos?.placement === 'above' ? 'pin-popover-above' : 'pin-popover-below'}`}
+            style={popoverStyle}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {editingPin && editable ? (
+              <form onSubmit={handleSaveEditedPin}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                    <Pencil size={13} /> Edit Pin
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => setEditingPin(false)}
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
-                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                  <span className="pill">{selectedPin.category}</span>
-                  {selectedPin.target_entry && (
-                    <span className={`kind-badge kind-${selectedPin.target_entry.kind}`}>
-                      {selectedPin.target_entry.kind}
-                    </span>
-                  )}
-                  {selectedPin.target_entry?.has_map && (
-                    <span className="pill active">Has Sub-Map</span>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                onClick={() => setSelectedPin(null)}
-              >
-                <X size={14} />
-              </button>
-            </div>
 
-            {selectedPin.target_entry?.excerpt && (
-              <p className="muted" style={{ margin: '10px 0', lineHeight: 1.45 }}>
-                {selectedPin.target_entry.excerpt}
-              </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div>
+                    <label className="field-label">Label</label>
+                    <input
+                      className="text-input"
+                      value={draftLabel}
+                      onChange={(e) => setDraftLabel(e.target.value)}
+                      autoFocus
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="field-label">Linked Entry</label>
+                    <select
+                      className="text-input"
+                      value={draftTargetId}
+                      onChange={(e) => setDraftTargetId(e.target.value)}
+                    >
+                      <option value="">— None —</option>
+                      {entries.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.title} ({entry.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div>
+                      <label className="field-label">Category</label>
+                      <select
+                        className="text-input"
+                        value={draftCategory}
+                        onChange={(e) => setDraftCategory(e.target.value)}
+                      >
+                        {PIN_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label">Visibility</label>
+                      <select
+                        className="text-input"
+                        value={draftVisibility}
+                        onChange={(e) => setDraftVisibility(e.target.value as Visibility)}
+                      >
+                        <option value="private">Private</option>
+                        <option value="shared">Shared</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="field-label">Pin Color</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {PIN_COLORS.map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => setDraftColor(color)}
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: 99,
+                            background: color,
+                            border: draftColor === color ? '2.5px solid var(--text)' : '2px solid transparent',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>
+                    <button type="button" className="btn btn-sm" onClick={() => setEditingPin(false)}>
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingPin}>
+                      <Save size={13} /> {savingPin ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 99,
+                          background: selectedPin.color,
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <strong>{selectedPin.label}</strong>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                      <span className="pill">{selectedPin.category}</span>
+                      {selectedPin.target_entry && (
+                        <span className={`kind-badge kind-${selectedPin.target_entry.kind}`}>
+                          {selectedPin.target_entry.kind}
+                        </span>
+                      )}
+                      {selectedPin.target_entry?.has_map && (
+                        <span className="pill active">Has Sub-Map</span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => setSelectedPin(null)}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {selectedPin.target_entry?.excerpt && (
+                  <p className="muted" style={{ margin: '10px 0', lineHeight: 1.45 }}>
+                    {selectedPin.target_entry.excerpt}
+                  </p>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 12, flexWrap: 'wrap' }}>
+                  {selectedPin.target_entry_id ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onNavigateEntry(selectedPin.target_entry_id!)}
+                    >
+                      <ExternalLink size={13} /> Open Entry
+                    </button>
+                  ) : (
+                    <span className="muted" style={{ fontSize: 12 }}>Unlinked annotation pin</span>
+                  )}
+
+                  {editable && (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => beginEditPin(selectedPin)}
+                      >
+                        <Pencil size={12} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleDeletePin(selectedPin.id)}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
-              {selectedPin.target_entry_id ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onNavigateEntry(selectedPin.target_entry_id!)}
-                >
-                  <ExternalLink size={13} /> Open Entry
-                </button>
-              ) : (
-                <span className="muted" style={{ fontSize: 12 }}>Unlinked annotation pin</span>
-              )}
-
-              {editable && (
-                <button
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => handleDeletePin(selectedPin.id)}
-                >
-                  <Trash2 size={13} /> Delete
-                </button>
-              )}
-            </div>
           </div>
         )}
 
-        {draftCoord && (
-          <form className="pin-popover" onSubmit={handleSavePin}>
+        {/* New Pin Creation Popover (anchored above/below clicked point) */}
+        {draftCoord && popoverStyle && (
+          <form
+            className={`pin-popover ${anchorPos?.placement === 'above' ? 'pin-popover-above' : 'pin-popover-below'}`}
+            style={popoverStyle}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveNewPin}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
                 <MapPinIcon size={14} /> New Pin ({Math.round(draftCoord.x * 100)}%, {Math.round(draftCoord.y * 100)}%)
