@@ -1,0 +1,19 @@
+services:
+  atlas-wiki:
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+    image: atlas-wiki:latest
+    container_name: atlas-wiki
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - DATA_DIR=/data
+      - PORT=8080
+      - ADMIN_PASSWORD=change-me
+      - SESSION_SECRET=replace-with-a-long-random-secret
+      # - AUTH_DISABLED=true
+      - MAX_UPLOAD_MB=50
+    volumes:
+      - ../../data:/data

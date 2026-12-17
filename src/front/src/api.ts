@@ -1,0 +1,172 @@
+import type {
+  Asset,
+  AuthState,
+  Entry,
+  EntryContext,
+  EntryKind,
+  EntrySummary,
+  Journal,
+  MapPin,
+  SearchResult,
+  Visibility,
+  World,
+} from './types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+  });
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
+
+function jsonInit(method: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
+
+export const api = {
+  // Auth
+  me: () => request<AuthState>('/api/v1/auth/me'),
+  login: (password: string) =>
+    request<AuthState>('/api/v1/auth/login', jsonInit('POST', { password })),
+  logout: () => request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+
+  // Worlds
+  listWorlds: () => request<World[]>('/api/v1/worlds'),
+  createWorld: (name: string, description = '') =>
+    request<World>('/api/v1/worlds', jsonInit('POST', { name, description })),
+  updateWorld: (id: string, patch: Partial<Pick<World, 'name' | 'description'>>) =>
+    request<World>(`/api/v1/worlds/${id}`, jsonInit('PATCH', patch)),
+  deleteWorld: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/worlds/${id}`, { method: 'DELETE' }),
+
+  // Entries & Tree & Context
+  getWorldTree: (worldId: string) =>
+    request<EntrySummary[]>(`/api/v1/worlds/${worldId}/tree`),
+  createEntry: (
+    worldId: string,
+    payload: {
+      parent_id?: string | null;
+      title: string;
+      kind: EntryKind;
+      content_md?: string;
+      properties?: Record<string, string>;
+      visibility?: Visibility;
+    }
+  ) => request<Entry>(`/api/v1/worlds/${worldId}/entries`, jsonInit('POST', payload)),
+  getEntry: (id: string) => request<Entry>(`/api/v1/entries/${id}`),
+  updateEntry: (
+    id: string,
+    patch: Partial<{
+      title: string;
+      kind: EntryKind;
+      content_md: string;
+      properties: Record<string, string>;
+      visibility: Visibility;
+    }>
+  ) => request<Entry>(`/api/v1/entries/${id}`, jsonInit('PATCH', patch)),
+  deleteEntry: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/entries/${id}`, { method: 'DELETE' }),
+  moveEntry: (id: string, parent_id: string | null, sort_order?: number) =>
+    request<Entry>(`/api/v1/entries/${id}/move`, jsonInit('POST', { parent_id, sort_order })),
+  getEntryContext: (id: string) =>
+    request<EntryContext>(`/api/v1/entries/${id}/context`),
+
+  // Journals
+  listJournals: (worldId: string, order: 'desc' | 'asc' = 'desc') =>
+    request<Journal[]>(`/api/v1/worlds/${worldId}/journals?order=${order}`),
+  createJournal: (
+    worldId: string,
+    payload: {
+      session_num?: number;
+      title: string;
+      real_date?: string;
+      in_world_date?: string;
+      content_md?: string;
+      visibility?: Visibility;
+    }
+  ) => request<Journal>(`/api/v1/worlds/${worldId}/journals`, jsonInit('POST', payload)),
+  getJournal: (id: string) => request<Journal>(`/api/v1/journals/${id}`),
+  updateJournal: (
+    id: string,
+    patch: Partial<{
+      session_num: number;
+      title: string;
+      real_date: string;
+      in_world_date: string;
+      content_md: string;
+      visibility: Visibility;
+    }>
+  ) => request<Journal>(`/api/v1/journals/${id}`, jsonInit('PATCH', patch)),
+  deleteJournal: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/journals/${id}`, { method: 'DELETE' }),
+
+  // Maps & Pins & Assets
+  uploadAsset: (worldId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<Asset>(`/api/v1/worlds/${worldId}/assets`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  attachEntryMap: (entryId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<Entry>(`/api/v1/entries/${entryId}/map`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  detachEntryMap: (entryId: string) =>
+    request<Entry>(`/api/v1/entries/${entryId}/map`, { method: 'DELETE' }),
+  listEntryPins: (entryId: string) =>
+    request<MapPin[]>(`/api/v1/entries/${entryId}/pins`),
+  createPin: (
+    mapEntryId: string,
+    payload: {
+      target_entry_id?: string | null;
+      label: string;
+      x: number;
+      y: number;
+      category?: string;
+      color?: string;
+      icon?: string;
+      visibility?: Visibility;
+    }
+  ) => request<MapPin>(`/api/v1/entries/${mapEntryId}/pins`, jsonInit('POST', payload)),
+  updatePin: (
+    pinId: string,
+    patch: Partial<{
+      target_entry_id: string | null;
+      clear_target: boolean;
+      label: string;
+      x: number;
+      y: number;
+      category: string;
+      color: string;
+      icon: string;
+      visibility: Visibility;
+    }>
+  ) => request<MapPin>(`/api/v1/pins/${pinId}`, jsonInit('PATCH', patch)),
+  deletePin: (pinId: string) =>
+    request<{ deleted: boolean }>(`/api/v1/pins/${pinId}`, { method: 'DELETE' }),
+
+  // Search
+  searchWorld: (worldId: string, q: string) =>
+    request<SearchResult[]>(`/api/v1/worlds/${worldId}/search?q=${encodeURIComponent(q)}`),
+};

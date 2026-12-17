@@ -1,0 +1,8 @@
+data/
+src/front/node_modules/
+src/front/dist/
+src/api/webdist/*
+!src/api/webdist/index.html
+*.db
+*.db-shm
+*.db-wal

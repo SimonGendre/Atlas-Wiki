@@ -1,0 +1,277 @@
+package handlers
+
+import (
+	"archive/zip"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"worldbuilding-app/api/internal/models"
+)
+
+var ftsSafeTokenRe = regexp.MustCompile(`[a-zA-Z0-9_]+`)
+
+func (s *Server) searchWorld(w http.ResponseWriter, r *http.Request) {
+	worldID := r.PathValue("id")
+	rawQ := strings.TrimSpace(r.URL.Query().Get("q"))
+	if rawQ == "" {
+		writeJSON(w, http.StatusOK, []models.SearchResult{})
+		return
+	}
+
+	tokens := ftsSafeTokenRe.FindAllString(rawQ, -1)
+	if len(tokens) == 0 {
+		writeJSON(w, http.StatusOK, []models.SearchResult{})
+		return
+	}
+	parts := make([]string, len(tokens))
+	for i, t := range tokens {
+		parts[i] = t + "*"
+	}
+	ftsQuery := strings.Join(parts, " ")
+
+	rows, err := s.DB.Query(`
+		SELECT
+			search_index.doc_type,
+			search_index.doc_id,
+			search_index.title,
+			COALESCE(e.kind, 'journal') AS kind,
+			snippet(search_index, 4, '[', ']', '...', 18) AS snip
+		FROM search_index
+		LEFT JOIN entries e ON search_index.doc_type = 'entry' AND e.id = search_index.doc_id
+		WHERE search_index.world_id = ? AND search_index MATCH ?
+		ORDER BY bm25(search_index)
+		LIMIT 30
+	`, worldID, ftsQuery)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+
+	results := make([]models.SearchResult, 0)
+	for rows.Next() {
+		var item models.SearchResult
+		if err := rows.Scan(&item.DocType, &item.DocID, &item.Title, &item.Kind, &item.Snippet); err != nil {
+			continue
+		}
+		results = append(results, item)
+	}
+	writeJSON(w, http.StatusOK, results)
+}
+
+var exportLinkRe = regexp.MustCompile(`\[\[entry:([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]\]`)
+var unsafeFileRe = regexp.MustCompile(`[^a-zA-Z0-9 _-]+`)
+
+func sanitizeFileName(name string) string {
+	s := strings.TrimSpace(unsafeFileRe.ReplaceAllString(name, ""))
+	if s == "" {
+		return "untitled"
+	}
+	return s
+}
+
+func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
+	worldID := r.PathValue("id")
+	var world models.World
+	err := s.DB.QueryRow(`SELECT id, slug, name, description, created_at, updated_at FROM worlds WHERE id = ?`, worldID).
+		Scan(&world.ID, &world.Slug, &world.Name, &world.Description, &world.CreatedAt, &world.UpdatedAt)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "world not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-export.zip"`, world.Slug))
+
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+
+	// Load all entries
+	type entryRow struct {
+		id, title, kind, content, props, visibility, createdAt, updatedAt string
+		parentID, mapAssetID                                              sql.NullString
+	}
+	rows, err := s.DB.Query(`
+		SELECT id, parent_id, title, kind, content_md, properties, map_asset_id, visibility, created_at, updated_at
+		FROM entries WHERE world_id = ?
+		ORDER BY sort_order ASC, title COLLATE NOCASE ASC
+	`, worldID)
+	if err != nil {
+		return
+	}
+	entriesByID := make(map[string]entryRow)
+	orderedEntries := make([]entryRow, 0)
+	hasChildren := make(map[string]bool)
+	for rows.Next() {
+		var e entryRow
+		if err := rows.Scan(&e.id, &e.parentID, &e.title, &e.kind, &e.content, &e.props, &e.mapAssetID, &e.visibility, &e.createdAt, &e.updatedAt); err == nil {
+			entriesByID[e.id] = e
+			orderedEntries = append(orderedEntries, e)
+			if e.parentID.Valid {
+				hasChildren[e.parentID.String] = true
+			}
+		}
+	}
+	rows.Close()
+
+	// Helper to replace [[entry:id|Label]] -> [[Title]]
+	rewriteLinks := func(md string) string {
+		return exportLinkRe.ReplaceAllStringFunc(md, func(match string) string {
+			sub := exportLinkRe.FindStringSubmatch(match)
+			if len(sub) >= 2 {
+				if target, ok := entriesByID[sub[1]]; ok {
+					return "[[" + target.title + "]]"
+				}
+				if len(sub) >= 3 && sub[2] != "" {
+					return "[[" + sub[2] + "]]"
+				}
+			}
+			return match
+		})
+	}
+
+	// Build nested wiki paths
+	entryPath := func(e entryRow) string {
+		parts := []string{}
+		cur := e
+		for i := 0; i < 32 && cur.parentID.Valid; i++ {
+			parent, ok := entriesByID[cur.parentID.String]
+			if !ok {
+				break
+			}
+			parts = append([]string{sanitizeFileName(parent.title)}, parts...)
+			cur = parent
+		}
+		base := sanitizeFileName(e.title)
+		if hasChildren[e.id] {
+			parts = append(parts, base, "index.md")
+		} else {
+			parts = append(parts, base+".md")
+		}
+		return filepath.ToSlash(filepath.Join(append([]string{"wiki"}, parts...)...))
+	}
+
+	for _, e := range orderedEntries {
+		pathInZip := entryPath(e)
+		f, err := zw.Create(pathInZip)
+		if err != nil {
+			continue
+		}
+		var sb strings.Builder
+		sb.WriteString("---\n")
+		sb.WriteString(fmt.Sprintf("id: %s\n", e.id))
+		sb.WriteString(fmt.Sprintf("title: %q\n", e.title))
+		sb.WriteString(fmt.Sprintf("kind: %s\n", e.kind))
+		sb.WriteString(fmt.Sprintf("visibility: %s\n", e.visibility))
+		if e.mapAssetID.Valid {
+			sb.WriteString(fmt.Sprintf("map_asset_id: %s\n", e.mapAssetID.String))
+		}
+		props := models.ParseProperties(e.props)
+		if len(props) > 0 {
+			sb.WriteString("properties:\n")
+			for k, v := range props {
+				sb.WriteString(fmt.Sprintf("  %s: %q\n", k, v))
+			}
+		}
+		sb.WriteString("---\n\n")
+		sb.WriteString(rewriteLinks(e.content))
+		sb.WriteString("\n")
+		_, _ = io.WriteString(f, sb.String())
+	}
+
+	// Journals
+	jRows, err := s.DB.Query(`
+		SELECT id, session_num, title, real_date, in_world_date, content_md, visibility
+		FROM journals WHERE world_id = ?
+		ORDER BY session_num ASC
+	`, worldID)
+	if err == nil {
+		for jRows.Next() {
+			var id, title, realDate, inWorldDate, content, visibility string
+			var num int
+			if err := jRows.Scan(&id, &num, &title, &realDate, &inWorldDate, &content, &visibility); err != nil {
+				continue
+			}
+			name := fmt.Sprintf("journals/%03d-%s.md", num, sanitizeFileName(title))
+			f, err := zw.Create(name)
+			if err != nil {
+				continue
+			}
+			var sb strings.Builder
+			sb.WriteString("---\n")
+			sb.WriteString(fmt.Sprintf("session: %d\n", num))
+			sb.WriteString(fmt.Sprintf("title: %q\n", title))
+			sb.WriteString(fmt.Sprintf("real_date: %s\n", realDate))
+			if inWorldDate != "" {
+				sb.WriteString(fmt.Sprintf("in_world_date: %q\n", inWorldDate))
+			}
+			sb.WriteString(fmt.Sprintf("visibility: %s\n", visibility))
+			sb.WriteString("---\n\n")
+			sb.WriteString(rewriteLinks(content))
+			sb.WriteString("\n")
+			_, _ = io.WriteString(f, sb.String())
+		}
+		jRows.Close()
+	}
+
+	// Assets
+	aRows, err := s.DB.Query(`SELECT id, filename, mime_type, width, height FROM assets WHERE world_id = ?`, worldID)
+	assetFilenames := make(map[string]string)
+	if err == nil {
+		for aRows.Next() {
+			var id, filename, mimeType string
+			var width, height int
+			if err := aRows.Scan(&id, &filename, &mimeType, &width, &height); err != nil {
+				continue
+			}
+			assetFilenames[id] = filename
+			diskPath := filepath.Join(s.Cfg.DataDir, "uploads", worldID, filename)
+			src, err := os.Open(diskPath)
+			if err != nil {
+				continue
+			}
+			dst, err := zw.Create("assets/" + filename)
+			if err == nil {
+				_, _ = io.Copy(dst, src)
+			}
+			_ = src.Close()
+		}
+		aRows.Close()
+	}
+
+	// maps.json
+	type exportMap struct {
+		EntryID    string          `json:"entry_id"`
+		EntryTitle string          `json:"entry_title"`
+		AssetFile  string          `json:"asset_file"`
+		Pins       []models.MapPin `json:"pins"`
+	}
+	exportMaps := make([]exportMap, 0)
+	for _, e := range orderedEntries {
+		if !e.mapAssetID.Valid {
+			continue
+		}
+		exportMaps = append(exportMaps, exportMap{
+			EntryID:    e.id,
+			EntryTitle: e.title,
+			AssetFile:  "assets/" + assetFilenames[e.mapAssetID.String],
+			Pins:       s.fetchPinsForMapEntry(e.id),
+		})
+	}
+	if f, err := zw.Create("maps.json"); err == nil {
+		enc := json.NewEncoder(f)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(exportMaps)
+	}
+}
