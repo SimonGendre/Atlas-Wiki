@@ -10,10 +10,12 @@ COPY src/front ./
 RUN npm run build
 
 # Stage 2: Build static Go binary with embedded frontend & SQLite (pure Go, CGO_ENABLED=0)
-FROM golang:1.24-alpine AS backend-builder
+FROM golang:1.25-alpine AS backend-builder
 WORKDIR /workspace/src
 
-COPY src/go.mod ./
+COPY src/go.mod src/go.sum* ./
+RUN go mod download
+
 COPY src/db ./db
 COPY src/api ./api
 COPY --from=frontend-builder /workspace/src/api/webdist ./api/webdist
