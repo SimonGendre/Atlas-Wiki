@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpDown, Calendar, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Calendar, FileDown, Plus, Save, Trash2 } from 'lucide-react';
 import type { EntrySummary, Journal, Visibility } from '../types';
 import { api } from '../api';
+import { exportJournalToPdf } from '../pdfExport';
 import { WikiEditor } from './WikiEditor';
 
 interface JournalViewProps {
   worldId: string;
+  worldName: string;
   entries: EntrySummary[];
   initialJournalId?: string | null;
   onNavigateEntry: (entryId: string) => void;
@@ -14,6 +16,7 @@ interface JournalViewProps {
 
 export const JournalView: React.FC<JournalViewProps> = ({
   worldId,
+  worldName,
   entries,
   initialJournalId,
   onNavigateEntry,
@@ -90,6 +93,21 @@ export const JournalView: React.FC<JournalViewProps> = ({
             <ArrowLeft size={14} /> Back to Journal Stream
           </button>
           <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="Export this session recap and its wiki links as PDF"
+              onClick={() =>
+                exportJournalToPdf({
+                  worldId,
+                  worldName,
+                  journal: active,
+                  entries,
+                })
+              }
+            >
+              <FileDown size={14} /> Export PDF
+            </button>
             <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(active.id)}>
               <Trash2 size={14} /> Delete
             </button>

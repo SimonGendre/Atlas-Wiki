@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   Compass,
-  Download,
+  FileDown,
   Globe2,
   LayoutPanelLeft,
   LogOut,
@@ -29,6 +30,7 @@ import type {
   World,
 } from './types';
 import { api } from './api';
+import { exportEntryToPdf } from './pdfExport';
 import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { WikiEditor } from './components/WikiEditor';
 import { MapCanvas } from './components/MapCanvas';
@@ -46,6 +48,18 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
+  // Initial URL deep-link params (used when opening links from exported PDFs or refreshing)
+  const initialParamsRef = useRef<{ world?: string; entry?: string; journal?: string }>(
+    (() => {
+      const sp = new URLSearchParams(window.location.search);
+      return {
+        world: sp.get('world') || undefined,
+        entry: sp.get('entry') || undefined,
+        journal: sp.get('journal') || undefined,
+      };
+    })()
+  );
+
   const [worlds, setWorlds] = useState<World[]>([]);
   const [activeWorldId, setActiveWorldId] = useState<string>('');
   const [creatingWorld, setCreatingWorld] = useState(false);
@@ -53,13 +67,19 @@ export default function App() {
   const [newWorldDesc, setNewWorldDesc] = useState('');
 
   const [viewMode, setViewMode] = useState<ViewMode>('global');
-  const [section, setSection] = useState<SectionMode>('wiki');
+  const [section, setSection] = useState<SectionMode>(() =>
+    initialParamsRef.current.journal ? 'journals' : 'wiki'
+  );
   const [entries, setEntries] = useState<EntrySummary[]>([]);
-  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(
+    () => initialParamsRef.current.entry || null
+  );
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null);
   const [entryContext, setEntryContext] = useState<EntryContext | null>(null);
   const [entryPins, setEntryPins] = useState<MapPin[]>([]);
-  const [selectedJournalId, setSelectedJournalId] = useState<string | null>(null);
+  const [selectedJournalId, setSelectedJournalId] = useState<string | null>(
+    () => initialParamsRef.current.journal || null
+  );
 
   const [savingEntry, setSavingEntry] = useState(false);
   const [dirtyEntry, setDirtyEntry] = useState(false);
@@ -100,7 +120,15 @@ export default function App() {
     const list = await api.listWorlds();
     setWorlds(list);
     if (list.length > 0) {
-      setActiveWorldId((cur) => (list.some((w) => w.id === cur) ? cur : list[0].id));
+      const requestedWorld = initialParamsRef.current.world;
+      setActiveWorldId((cur) => {
+        if (cur && list.some((w) => w.id === cur)) return cur;
+        if (requestedWorld && list.some((w) => w.id === requestedWorld)) {
+          initialParamsRef.current.world = undefined;
+          return requestedWorld;
+        }
+        return list[0].id;
+      });
     } else {
       setActiveWorldId('');
     }
@@ -153,6 +181,26 @@ export default function App() {
   useEffect(() => {
     void loadActiveEntry(selectedEntryId);
   }, [selectedEntryId, loadActiveEntry]);
+
+  // Keep URL synced for clean refresh & shareable deep links
+  useEffect(() => {
+    if (!activeWorldId) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('world', activeWorldId);
+    if (section === 'journals' && selectedJournalId) {
+      url.searchParams.set('journal', selectedJournalId);
+      url.searchParams.delete('entry');
+    } else if (selectedEntryId) {
+      url.searchParams.set('entry', selectedEntryId);
+      url.searchParams.delete('journal');
+    } else {
+      url.searchParams.delete('entry');
+      url.searchParams.delete('journal');
+    }
+    window.history.replaceState(null, '', url.toString());
+  }, [activeWorldId, selectedEntryId, selectedJournalId, section]);
+
+  const activeWorldName = worlds.find((w) => w.id === activeWorldId)?.name || 'Atlas Wiki';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -401,9 +449,9 @@ export default function App() {
               className="btn btn-sm"
               href={`/api/v1/worlds/${activeWorldId}/export.zip`}
               style={{ textDecoration: 'none' }}
-              title="Export world as Markdown + images ZIP"
+              title="Download full world backup (Markdown, journals, assets, maps.json ZIP)"
             >
-              <Download size={13} /> Export
+              <Archive size={13} /> Backup World
             </a>
           )}
 
@@ -429,6 +477,7 @@ export default function App() {
         {viewMode === 'current' ? (
           <CurrentView
             worldId={activeWorldId}
+            worldName={activeWorldName}
             entry={activeEntry}
             context={entryContext}
             entries={entries}
@@ -458,6 +507,7 @@ export default function App() {
                 activeWorldId ? (
                   <JournalView
                     worldId={activeWorldId}
+                    worldName={activeWorldName}
                     entries={entries}
                     initialJournalId={selectedJournalId}
                     onNavigateEntry={navigateToEntry}
@@ -522,6 +572,23 @@ export default function App() {
                     </select>
 
                     <div style={{ flex: 1 }} />
+
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      title="Export current page with clickable links to related entries as PDF"
+                      onClick={() =>
+                        exportEntryToPdf({
+                          worldId: activeWorldId,
+                          worldName: activeWorldName,
+                          entry: activeEntry,
+                          context: entryContext,
+                          entries,
+                        })
+                      }
+                    >
+                      <FileDown size={13} /> Export PDF
+                    </button>
 
                     <button
                       type="button"
