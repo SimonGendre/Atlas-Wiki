@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
+  ChevronDown,
   ChevronRight,
   Edit3,
   FileDown,
   GitBranch,
+  Globe2,
   Link2,
   Map as MapIcon,
   Network,
@@ -45,10 +47,29 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
   const [draftContent, setDraftContent] = useState('');
   const [saving, setSaving] = useState(false);
   const [rightPanePref, setRightPanePref] = useState<RightPanePreference>('map');
+  const [sectionOpenOverrides, setSectionOpenOverrides] = useState<Record<string, boolean>>({});
+  const [mapRightPct, setMapRightPct] = useState<number>(50);
+  const [relatedRightPct, setRelatedRightPct] = useState<number>(34);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const splitRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setQuickEditing(false);
+    setSectionOpenOverrides({});
+    setRightPanePref('map');
   }, [entry?.id]);
+
+  const isSectionOpen = (key: string, count: number) => {
+    if (key in sectionOpenOverrides) return sectionOpenOverrides[key];
+    return count > 0;
+  };
+
+  const toggleSection = (key: string, count: number) => {
+    setSectionOpenOverrides((prev) => ({
+      ...prev,
+      [key]: !(key in prev ? prev[key] : count > 0),
+    }));
+  };
 
   const titleLookup = useMemo(() => {
     const map: Record<string, string> = {};
@@ -84,6 +105,48 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
 
   const hasApplicableMap = Boolean(context?.applicable_map);
   const showingMap = hasApplicableMap && rightPanePref === 'map';
+  const activeRightPct = showingMap ? mapRightPct : relatedRightPct;
+
+  const startResize = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    const container = splitRef.current;
+    if (!container) return;
+
+    setDraggingSplit(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEv: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rightPx = rect.right - moveEv.clientX;
+      const pct = Math.max(22, Math.min(78, (rightPx / rect.width) * 100));
+      if (showingMap) {
+        setMapRightPct(pct);
+      } else {
+        setRelatedRightPct(pct);
+      }
+    };
+
+    const onUp = () => {
+      setDraggingSplit(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resetSplitRatio = () => {
+    if (showingMap) {
+      setMapRightPct(50);
+    } else {
+      setRelatedRightPct(34);
+    }
+  };
 
   const relatedCount =
     (context?.ancestors.length || 0) +
@@ -93,23 +156,54 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
     (context?.journal_mentions.length || 0);
 
   return (
-    <div className="current-split">
+    <div ref={splitRef} className="current-split">
       {/* Left Pane: Clean Reading & Quick-Edit */}
       <section className="current-left">
         <div className="current-left-inner">
-          {context && context.ancestors.length > 0 && (
-            <nav className="breadcrumbs">
-              {context.ancestors.map((anc) => (
-                <React.Fragment key={anc.id}>
-                  <button type="button" onClick={() => onNavigateEntry(anc.id)}>
-                    {anc.title}
-                  </button>
-                  <ChevronRight size={12} />
-                </React.Fragment>
-              ))}
-              <span>{entry.title}</span>
-            </nav>
-          )}
+          {(() => {
+            const ancestors = context?.ancestors || [];
+            const firstTitle = ancestors.length > 0 ? ancestors[0].title : entry.title;
+            const worldMatchesRoot =
+              worldName.trim().toLowerCase() === firstTitle.trim().toLowerCase();
+
+            return (
+              <nav className="breadcrumbs" aria-label="Entry hierarchy">
+                {!worldMatchesRoot && (
+                  <>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 500 }}>
+                      <Globe2 size={12} /> {worldName}
+                    </span>
+                    <ChevronRight size={12} />
+                  </>
+                )}
+                {ancestors.map((anc, idx) => (
+                  <React.Fragment key={anc.id}>
+                    <button
+                      type="button"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => onNavigateEntry(anc.id)}
+                    >
+                      {worldMatchesRoot && idx === 0 && <Globe2 size={12} />}
+                      {anc.title}
+                    </button>
+                    <ChevronRight size={12} />
+                  </React.Fragment>
+                ))}
+                <span
+                  style={{
+                    color: 'var(--text)',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  {worldMatchesRoot && ancestors.length === 0 && <Globe2 size={12} />}
+                  {entry.title}
+                </span>
+              </nav>
+            );
+          })()}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
             <div>
@@ -194,8 +288,19 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
         </div>
       </section>
 
+      {/* Draggable Split Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize entry and side panel"
+        className={`split-resizer ${draggingSplit ? 'dragging' : ''}`}
+        onMouseDown={startResize}
+        onDoubleClick={resetSplitRatio}
+        title="Drag to resize • Double-click to reset"
+      />
+
       {/* Right Pane: Persistent Toggle between Live Map & Related Entries Web */}
-      <section className="current-right">
+      <section className="current-right" style={{ flexBasis: `${activeRightPct}%` }}>
         <div className="current-right-bar">
           <div className="view-toggle" role="tablist" aria-label="Right Pane Mode">
             <button
@@ -253,112 +358,188 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
           ) : (
             <div className="related-panel">
               {/* Hierarchy: Ancestors & Children */}
-              <div className="card">
-                <h3 className="card-title">
-                  <GitBranch size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-                  Hierarchy ({(context?.ancestors.length || 0) + (context?.children.length || 0)})
-                </h3>
-                <div className="related-list">
-                  {context?.ancestors.map((a) => (
-                    <button key={a.id} type="button" className="related-item" onClick={() => onNavigateEntry(a.id)}>
-                      <div className="related-item-row">
-                        <span>
-                          <span className="muted" style={{ marginRight: 6 }}>Parent:</span>
-                          <strong>{a.title}</strong>
-                        </span>
-                        <span className={`kind-badge kind-${a.kind}`}>{a.kind}</span>
-                      </div>
+              {(() => {
+                const count = (context?.ancestors.length || 0) + (context?.children.length || 0);
+                const open = isSectionOpen('hierarchy', count);
+                return (
+                  <div className="accordion-card">
+                    <button
+                      type="button"
+                      className="accordion-trigger"
+                      aria-expanded={open}
+                      onClick={() => toggleSection('hierarchy', count)}
+                    >
+                      <span className="accordion-trigger-title">
+                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <GitBranch size={12} />
+                        Hierarchy
+                      </span>
+                      <span className="accordion-count">{count}</span>
                     </button>
-                  ))}
-                  {context?.children.map((c) => (
-                    <button key={c.id} type="button" className="related-item" onClick={() => onNavigateEntry(c.id)}>
-                      <div className="related-item-row">
-                        <span>
-                          <span className="muted" style={{ marginRight: 6 }}>Child:</span>
-                          <strong>{c.title}</strong>
-                        </span>
-                        <span className={`kind-badge kind-${c.kind}`}>{c.kind}</span>
+                    {open && (
+                      <div className="accordion-body">
+                        <div className="related-list">
+                          {context?.ancestors.map((a) => (
+                            <button key={a.id} type="button" className="related-item" onClick={() => onNavigateEntry(a.id)}>
+                              <div className="related-item-row">
+                                <span>
+                                  <span className="muted" style={{ marginRight: 6 }}>Parent:</span>
+                                  <strong>{a.title}</strong>
+                                </span>
+                                <span className={`kind-badge kind-${a.kind}`}>{a.kind}</span>
+                              </div>
+                            </button>
+                          ))}
+                          {context?.children.map((c) => (
+                            <button key={c.id} type="button" className="related-item" onClick={() => onNavigateEntry(c.id)}>
+                              <div className="related-item-row">
+                                <span>
+                                  <span className="muted" style={{ marginRight: 6 }}>Child:</span>
+                                  <strong>{c.title}</strong>
+                                </span>
+                                <span className={`kind-badge kind-${c.kind}`}>{c.kind}</span>
+                              </div>
+                              {c.excerpt && <span className="related-item-excerpt">{c.excerpt}</span>}
+                            </button>
+                          ))}
+                          {count === 0 && (
+                            <span className="muted">No parent or child entries.</span>
+                          )}
+                        </div>
                       </div>
-                      {c.excerpt && <span className="related-item-excerpt">{c.excerpt}</span>}
-                    </button>
-                  ))}
-                  {(!context || (context.ancestors.length === 0 && context.children.length === 0)) && (
-                    <span className="muted">No parent or child entries.</span>
-                  )}
-                </div>
-              </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Outgoing Links */}
-              <div className="card">
-                <h3 className="card-title">
-                  <ArrowRight size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-                  Outgoing Cross-References ({context?.outgoing_links.length || 0})
-                </h3>
-                <div className="related-list">
-                  {context?.outgoing_links.length ? (
-                    context.outgoing_links.map((item) => (
-                      <button key={item.id} type="button" className="related-item" onClick={() => onNavigateEntry(item.id)}>
-                        <div className="related-item-row">
-                          <strong>{item.title}</strong>
-                          <span className={`kind-badge kind-${item.kind}`}>{item.kind}</span>
+              {(() => {
+                const count = context?.outgoing_links.length || 0;
+                const open = isSectionOpen('outgoing', count);
+                return (
+                  <div className="accordion-card">
+                    <button
+                      type="button"
+                      className="accordion-trigger"
+                      aria-expanded={open}
+                      onClick={() => toggleSection('outgoing', count)}
+                    >
+                      <span className="accordion-trigger-title">
+                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <ArrowRight size={12} />
+                        Outgoing Cross-References
+                      </span>
+                      <span className="accordion-count">{count}</span>
+                    </button>
+                    {open && (
+                      <div className="accordion-body">
+                        <div className="related-list">
+                          {context?.outgoing_links.length ? (
+                            context.outgoing_links.map((item) => (
+                              <button key={item.id} type="button" className="related-item" onClick={() => onNavigateEntry(item.id)}>
+                                <div className="related-item-row">
+                                  <strong>{item.title}</strong>
+                                  <span className={`kind-badge kind-${item.kind}`}>{item.kind}</span>
+                                </div>
+                                {item.excerpt && <span className="related-item-excerpt">{item.excerpt}</span>}
+                              </button>
+                            ))
+                          ) : (
+                            <span className="muted">No outgoing [[links]] yet.</span>
+                          )}
                         </div>
-                        {item.excerpt && <span className="related-item-excerpt">{item.excerpt}</span>}
-                      </button>
-                    ))
-                  ) : (
-                    <span className="muted">No outgoing [[links]] yet.</span>
-                  )}
-                </div>
-              </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Backlinks */}
-              <div className="card">
-                <h3 className="card-title">
-                  <Link2 size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-                  Backlinks ({context?.backlinks.length || 0})
-                </h3>
-                <div className="related-list">
-                  {context?.backlinks.length ? (
-                    context.backlinks.map((item) => (
-                      <button key={item.id} type="button" className="related-item" onClick={() => onNavigateEntry(item.id)}>
-                        <div className="related-item-row">
-                          <strong>{item.title}</strong>
-                          <span className={`kind-badge kind-${item.kind}`}>{item.kind}</span>
+              {(() => {
+                const count = context?.backlinks.length || 0;
+                const open = isSectionOpen('backlinks', count);
+                return (
+                  <div className="accordion-card">
+                    <button
+                      type="button"
+                      className="accordion-trigger"
+                      aria-expanded={open}
+                      onClick={() => toggleSection('backlinks', count)}
+                    >
+                      <span className="accordion-trigger-title">
+                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <Link2 size={12} />
+                        Backlinks
+                      </span>
+                      <span className="accordion-count">{count}</span>
+                    </button>
+                    {open && (
+                      <div className="accordion-body">
+                        <div className="related-list">
+                          {context?.backlinks.length ? (
+                            context.backlinks.map((item) => (
+                              <button key={item.id} type="button" className="related-item" onClick={() => onNavigateEntry(item.id)}>
+                                <div className="related-item-row">
+                                  <strong>{item.title}</strong>
+                                  <span className={`kind-badge kind-${item.kind}`}>{item.kind}</span>
+                                </div>
+                                {item.excerpt && <span className="related-item-excerpt">{item.excerpt}</span>}
+                              </button>
+                            ))
+                          ) : (
+                            <span className="muted">No other entries mention this entry yet.</span>
+                          )}
                         </div>
-                        {item.excerpt && <span className="related-item-excerpt">{item.excerpt}</span>}
-                      </button>
-                    ))
-                  ) : (
-                    <span className="muted">No other entries mention this entry yet.</span>
-                  )}
-                </div>
-              </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Journal Mentions */}
-              <div className="card">
-                <h3 className="card-title">
-                  <Calendar size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-                  Session Journal Mentions ({context?.journal_mentions.length || 0})
-                </h3>
-                <div className="related-list">
-                  {context?.journal_mentions.length ? (
-                    context.journal_mentions.map((j) => (
-                      <button key={j.id} type="button" className="related-item" onClick={() => onOpenJournal(j.id)}>
-                        <div className="related-item-row">
-                          <span>
-                            <strong>#{j.session_num}</strong> {j.title}
-                          </span>
-                          <span className="muted" style={{ fontSize: 12 }}>
-                            {j.in_world_date || j.real_date}
-                          </span>
+              {(() => {
+                const count = context?.journal_mentions.length || 0;
+                const open = isSectionOpen('journals', count);
+                return (
+                  <div className="accordion-card">
+                    <button
+                      type="button"
+                      className="accordion-trigger"
+                      aria-expanded={open}
+                      onClick={() => toggleSection('journals', count)}
+                    >
+                      <span className="accordion-trigger-title">
+                        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <Calendar size={12} />
+                        Session Journal Mentions
+                      </span>
+                      <span className="accordion-count">{count}</span>
+                    </button>
+                    {open && (
+                      <div className="accordion-body">
+                        <div className="related-list">
+                          {context?.journal_mentions.length ? (
+                            context.journal_mentions.map((j) => (
+                              <button key={j.id} type="button" className="related-item" onClick={() => onOpenJournal(j.id)}>
+                                <div className="related-item-row">
+                                  <span>
+                                    <strong>#{j.session_num}</strong> {j.title}
+                                  </span>
+                                  <span className="muted" style={{ fontSize: 12 }}>
+                                    {j.in_world_date || j.real_date}
+                                  </span>
+                                </div>
+                              </button>
+                            ))
+                          ) : (
+                            <span className="muted">Not mentioned in any session journal yet.</span>
+                          )}
                         </div>
-                      </button>
-                    ))
-                  ) : (
-                    <span className="muted">Not mentioned in any session journal yet.</span>
-                  )}
-                </div>
-              </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

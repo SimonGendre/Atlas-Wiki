@@ -387,7 +387,7 @@ func (s *Server) renderMarkdownToPDF(
 	origin string,
 	titleLookup map[string]string,
 ) {
-	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(md, "\r\n", "\n"), "\u00A0", " "), "\n")
 	inCode := false
 	var codeBuf []string
 

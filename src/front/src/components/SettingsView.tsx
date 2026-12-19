@@ -4,22 +4,21 @@ import {
   Check,
   Database,
   Download,
+  Globe2,
   KeyRound,
   LogOut,
   Moon,
-  Palette,
   RefreshCw,
   RotateCcw,
   Save,
-  Shield,
   Sun,
   Trash2,
-  User,
 } from 'lucide-react';
 import type {
   AppSettings,
   AppearanceSettings,
   BackupListResponse,
+  EntrySummary,
   FontSansOption,
   FontScaleOption,
   FontSerifOption,
@@ -43,11 +42,37 @@ interface SettingsViewProps {
   tab: SettingsTab;
   settings: AppSettings;
   worlds: World[];
-  onChangeTab: (tab: SettingsTab) => void;
+  activeWorld: World | null;
+  entries: EntrySummary[];
+  journalsCount: number;
+  onWorldUpdated: () => void;
   onPreviewAppearance: (next: AppearanceSettings) => void;
   onSettingsSaved: (next: AppSettings) => void;
   onLoggedOut: () => void;
 }
+
+const TAB_HEADER_META: Record<SettingsTab, { title: string; subtitle: string }> = {
+  world: {
+    title: 'World Dashboard',
+    subtitle: 'Overview metrics and details for the currently active world.',
+  },
+  appearance: {
+    title: 'Appearance & Fonts',
+    subtitle: 'Customize color mode, theme presets, accent colors, and typography.',
+  },
+  backups: {
+    title: 'Backups & Exports',
+    subtitle: 'Download portable world ZIP archives and manage SQLite database snapshots.',
+  },
+  security: {
+    title: 'Security',
+    subtitle: 'Manage admin password, session cookie lifetime, and active sessions.',
+  },
+  profile: {
+    title: 'Profile',
+    subtitle: 'Configure your display name, role, bio, and sidebar avatar badge.',
+  },
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -67,11 +92,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   tab,
   settings,
   worlds,
-  onChangeTab,
+  activeWorld,
+  entries,
+  journalsCount,
+  onWorldUpdated,
   onPreviewAppearance,
   onSettingsSaved,
   onLoggedOut,
 }) => {
+  // World dashboard draft
+  const [worldNameDraft, setWorldNameDraft] = useState(activeWorld?.name || '');
+  const [worldDescDraft, setWorldDescDraft] = useState(activeWorld?.description || '');
+  const [savingWorld, setSavingWorld] = useState(false);
+  const [worldNotice, setWorldNotice] = useState('');
+
+  useEffect(() => {
+    setWorldNameDraft(activeWorld?.name || '');
+    setWorldDescDraft(activeWorld?.description || '');
+    setWorldNotice('');
+  }, [activeWorld?.id, activeWorld?.name, activeWorld?.description]);
+
+  const handleSaveWorld = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorld || !worldNameDraft.trim()) return;
+    setSavingWorld(true);
+    setWorldNotice('');
+    try {
+      await api.updateWorld(activeWorld.id, {
+        name: worldNameDraft.trim(),
+        description: worldDescDraft.trim(),
+      });
+      onWorldUpdated();
+      setWorldNotice('World details saved');
+    } catch (err) {
+      setWorldNotice(err instanceof Error ? err.message : 'Failed to save world');
+    } finally {
+      setSavingWorld(false);
+    }
+  };
   // Profile draft
   const [profileDraft, setProfileDraft] = useState<ProfileSettings>(settings.profile);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -285,41 +343,106 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const currentPalette = THEME_PRESET_META[appearanceDraft.theme_preset]?.[appearanceDraft.theme_mode] ||
     THEME_PRESET_META.default.light;
 
+  const headerMeta = TAB_HEADER_META[tab] || TAB_HEADER_META.appearance;
+  const mapsCount = entries.filter((e) => e.has_map).length;
+  const sharedCount = entries.filter((e) => e.visibility === 'shared').length;
+  const kindCounts = entries.reduce<Record<string, number>>((acc, e) => {
+    acc[e.kind] = (acc[e.kind] || 0) + 1;
+    return acc;
+  }, {});
+
   return (
     <div className="settings-container">
       <div className="settings-header">
         <div>
-          <h1 className="settings-title">Settings</h1>
+          <h1 className="settings-title">{headerMeta.title}</h1>
           <p className="muted" style={{ margin: '4px 0 0' }}>
-            Configure appearance, backups, security, and your profile.
+            {headerMeta.subtitle}
           </p>
         </div>
       </div>
 
-      <div className="settings-tabs" role="tablist">
-        {(
-          [
-            { id: 'appearance', label: 'Appearance & Fonts', icon: Palette },
-            { id: 'backups', label: 'Backups & Exports', icon: Archive },
-            { id: 'security', label: 'Security', icon: Shield },
-            { id: 'profile', label: 'Profile', icon: User },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === item.id}
-              className={`settings-tab ${tab === item.id ? 'active' : ''}`}
-              onClick={() => onChangeTab(item.id)}
-            >
-              <Icon size={14} /> {item.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* WORLD DASHBOARD TAB */}
+      {tab === 'world' && (
+        <div className="settings-stack">
+          <section className="settings-card">
+            <h2 className="settings-card-title">
+              <Globe2 size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+              {activeWorld ? `${activeWorld.name} — Statistics` : 'World Statistics'}
+            </h2>
+            <div className="world-stats-grid">
+              <div className="world-stat-card">
+                <strong>{entries.length}</strong>
+                <span>Wiki Entries</span>
+              </div>
+              <div className="world-stat-card">
+                <strong>{mapsCount}</strong>
+                <span>Attached Maps</span>
+              </div>
+              <div className="world-stat-card">
+                <strong>{journalsCount}</strong>
+                <span>Session Journals</span>
+              </div>
+              <div className="world-stat-card">
+                <strong>{sharedCount}</strong>
+                <span>Shared Entries</span>
+              </div>
+            </div>
+
+            {entries.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+                {(['lore', 'location', 'character', 'objective', 'other'] as const).map((kind) => (
+                  <span key={kind} className={`kind-badge kind-${kind}`}>
+                    {kind}: {kindCounts[kind] || 0}
+                  </span>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {activeWorld && (
+            <form onSubmit={handleSaveWorld} className="settings-stack">
+              <section className="settings-card">
+                <h2 className="settings-card-title">World Details</h2>
+                <div className="settings-form-stack">
+                  <label className="settings-field">
+                    <span className="settings-label">World Name</span>
+                    <input
+                      className="text-input"
+                      value={worldNameDraft}
+                      onChange={(e) => {
+                        setWorldNameDraft(e.target.value);
+                        setWorldNotice('');
+                      }}
+                      required
+                    />
+                  </label>
+                  <label className="settings-field">
+                    <span className="settings-label">Description</span>
+                    <textarea
+                      className="text-input"
+                      rows={3}
+                      value={worldDescDraft}
+                      onChange={(e) => {
+                        setWorldDescDraft(e.target.value);
+                        setWorldNotice('');
+                      }}
+                      placeholder="Short premise or campaign summary..."
+                    />
+                  </label>
+                </div>
+              </section>
+              <div className="settings-actions-bar">
+                <div style={{ flex: 1 }} />
+                {worldNotice && <span className="settings-notice"><Check size={13} /> {worldNotice}</span>}
+                <button type="submit" className="btn btn-primary btn-sm" disabled={savingWorld}>
+                  <Save size={13} /> {savingWorld ? 'Saving...' : 'Save World Details'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
       {/* APPEARANCE TAB */}
       {tab === 'appearance' && (

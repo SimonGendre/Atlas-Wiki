@@ -3,14 +3,20 @@ import {
   Archive,
   ArrowLeft,
   ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Compass,
   FileDown,
   Globe2,
   LayoutPanelLeft,
   Map as MapIcon,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Save,
   Search,
+  SlidersHorizontal,
   SplitSquareHorizontal,
   Trash2,
   Upload,
@@ -24,6 +30,7 @@ import type {
   EntryContext,
   EntryKind,
   EntrySummary,
+  Journal,
   MapPin,
   SectionMode,
   SettingsTab,
@@ -69,7 +76,10 @@ export default function App() {
     const tabParam = sp.get('tab');
     const journalParam = sp.get('journal') || undefined;
     const settingsTab: SettingsTab =
-      tabParam === 'backups' || tabParam === 'security' || tabParam === 'profile'
+      tabParam === 'world' ||
+      tabParam === 'backups' ||
+      tabParam === 'security' ||
+      tabParam === 'profile'
         ? tabParam
         : 'appearance';
     return {
@@ -113,12 +123,19 @@ export default function App() {
   const [selectedJournalId, setSelectedJournalId] = useState<string | null>(
     () => initialParamsRef.current.journal || null
   );
+  const [journals, setJournals] = useState<Journal[]>([]);
 
   const [propertyKeys, setPropertyKeys] = useState<string[]>([]);
   const [savingEntry, setSavingEntry] = useState(false);
   const [dirtyEntry, setDirtyEntry] = useState(false);
   const [uploadingMap, setUploadingMap] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [mapPanelOpen, setMapPanelOpen] = useState(false);
+  const [globalMapPct, setGlobalMapPct] = useState<number>(44);
+  const [draggingGlobalMap, setDraggingGlobalMap] = useState(false);
+  const globalStageRef = useRef<HTMLDivElement | null>(null);
+  const lastAutoMapEntryIdRef = useRef<string | null>(null);
 
   // Reusable property selector draft
   const [selectedPropKey, setSelectedPropKey] = useState<string>('');
@@ -206,18 +223,31 @@ export default function App() {
     }
   }, []);
 
+  const loadJournals = useCallback(async (worldId: string) => {
+    if (!worldId) return;
+    try {
+      const list = await api.listJournals(worldId, 'desc');
+      setJournals(list);
+    } catch {
+      setJournals([]);
+    }
+  }, []);
+
   useEffect(() => {
     if (activeWorldId) {
       void loadTree(activeWorldId);
       void loadPropertyKeys(activeWorldId);
+      void loadJournals(activeWorldId);
     }
-  }, [activeWorldId, loadTree, loadPropertyKeys]);
+  }, [activeWorldId, loadTree, loadPropertyKeys, loadJournals]);
 
   const loadActiveEntry = useCallback(async (entryId: string | null) => {
     if (!entryId) {
+      lastAutoMapEntryIdRef.current = null;
       setActiveEntry(null);
       setEntryContext(null);
       setEntryPins([]);
+      setMapPanelOpen(false);
       return;
     }
     const [entry, ctx] = await Promise.all([
@@ -227,6 +257,10 @@ export default function App() {
     setActiveEntry(entry);
     setEntryContext(ctx);
     setDirtyEntry(false);
+    if (lastAutoMapEntryIdRef.current !== entry.id) {
+      lastAutoMapEntryIdRef.current = entry.id;
+      setMapPanelOpen(Boolean(entry.map_asset_id));
+    }
     if (entry.map_asset_id) {
       const pins = await api.listEntryPins(entry.id);
       setEntryPins(pins);
@@ -412,6 +446,7 @@ export default function App() {
     try {
       const updated = await api.attachEntryMap(activeEntry.id, file);
       setActiveEntry(updated);
+      setMapPanelOpen(true);
       await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Map upload failed');
@@ -423,6 +458,7 @@ export default function App() {
   const handleDetachMap = async () => {
     if (!activeEntry || !confirm('Remove the attached map image from this entry?')) return;
     await api.detachEntryMap(activeEntry.id);
+    setMapPanelOpen(false);
     await Promise.all([loadTree(activeWorldId), loadActiveEntry(activeEntry.id)]);
   };
 
@@ -471,6 +507,63 @@ export default function App() {
     setSection('wiki');
     setSelectedEntryId(entryId);
   };
+
+  const handleGoHome = () => {
+    setViewMode('global');
+    setSection('wiki');
+    const rootEntry = entries.find((e) => !e.parent_id) || entries[0] || null;
+    setSelectedEntryId(rootEntry?.id || null);
+  };
+
+  const startGlobalMapResize = (ev: React.MouseEvent) => {
+    ev.preventDefault();
+    const stage = globalStageRef.current;
+    if (!stage) return;
+
+    setDraggingGlobalMap(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEv: MouseEvent) => {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rightPx = rect.right - moveEv.clientX;
+      const pct = Math.max(24, Math.min(68, (rightPx / rect.width) * 100));
+      setGlobalMapPct(pct);
+    };
+
+    const onUp = () => {
+      setDraggingGlobalMap(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab
+  useEffect(() => {
+    if (section === 'maps') {
+      setMapPanelOpen(true);
+    }
+  }, [section]);
+
+  // Global Cmd/Ctrl+S shortcut to save unsaved entry changes
+  useEffect(() => {
+    const onSaveKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (viewMode === 'global' && (section === 'wiki' || section === 'maps') && activeEntry && dirtyEntry && !savingEntry) {
+          e.preventDefault();
+          void handleSaveEntry();
+        }
+      }
+    };
+    window.addEventListener('keydown', onSaveKey);
+    return () => window.removeEventListener('keydown', onSaveKey);
+  }, [viewMode, section, activeEntry, dirtyEntry, savingEntry]);
 
   const openJournal = (journalId: string) => {
     setViewMode('global');
@@ -521,10 +614,15 @@ export default function App() {
       {/* Top Navigation Bar */}
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
+          <button
+            type="button"
+            className="brand brand-btn"
+            onClick={handleGoHome}
+            title="Go to Home"
+          >
             <Compass size={19} style={{ color: 'var(--accent)' }} />
             <span>Atlas Wiki</span>
-          </div>
+          </button>
 
           <select
             className="world-select"
@@ -571,28 +669,30 @@ export default function App() {
           </div>
         </div>
 
-        {/* Prominent 2 First-Class Views Switcher */}
+        {/* Prominent 2 First-Class Views Switcher (hidden on journals & settings) */}
         <div className="topbar-center">
-          <div className="view-toggle" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'global'}
-              className={viewMode === 'global' ? 'active' : ''}
-              onClick={() => setViewMode('global')}
-            >
-              <LayoutPanelLeft size={14} /> Global View
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'current'}
-              className={viewMode === 'current' ? 'active' : ''}
-              onClick={() => setViewMode('current')}
-            >
-              <SplitSquareHorizontal size={14} /> Current View
-            </button>
-          </div>
+          {section !== 'journals' && section !== 'settings' && (
+            <div className="view-toggle" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'global'}
+                className={viewMode === 'global' ? 'active' : ''}
+                onClick={() => setViewMode('global')}
+              >
+                <LayoutPanelLeft size={14} /> Global View
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'current'}
+                className={viewMode === 'current' ? 'active' : ''}
+                onClick={() => setViewMode('current')}
+              >
+                <SplitSquareHorizontal size={14} /> Current View
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="topbar-right">
@@ -620,7 +720,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="main-body">
-        {viewMode === 'current' ? (
+        {viewMode === 'current' && section !== 'journals' && section !== 'settings' ? (
           <CurrentView
             worldId={activeWorldId}
             worldName={activeWorldName}
@@ -641,294 +741,415 @@ export default function App() {
           <>
             <WikiTreeSidebar
               entries={entries}
+              journals={journals}
               section={section}
               selectedEntryId={selectedEntryId}
+              selectedJournalId={selectedJournalId}
               settingsTab={settingsTab}
               themeMode={appSettings.appearance.theme_mode}
               authDisabled={auth.auth_disabled}
               profile={appSettings.profile}
               onSelectSection={setSection}
               onSelectEntry={(id) => setSelectedEntryId(id)}
+              onSelectJournal={(id) => {
+                setSection('journals');
+                setSelectedJournalId(id);
+              }}
               onCreateEntry={handleCreateEntry}
               onSelectSettingsTab={setSettingsTab}
+              onGoHome={handleGoHome}
               onToggleTheme={handleToggleTheme}
               onLogout={handleLogout}
             />
 
-            <main className="workspace">
-              {section === 'settings' ? (
-                <SettingsView
-                  tab={settingsTab}
-                  settings={appSettings}
-                  worlds={worlds}
-                  onChangeTab={setSettingsTab}
-                  onPreviewAppearance={handlePreviewAppearance}
-                  onSettingsSaved={setAppSettings}
-                  onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}
+            {section === 'journals' ? (
+              activeWorldId ? (
+                <JournalView
+                  worldId={activeWorldId}
+                  worldName={activeWorldName}
+                  entries={entries}
+                  initialJournalId={selectedJournalId}
+                  onSelectJournalId={setSelectedJournalId}
+                  onNavigateEntry={navigateToEntry}
+                  onJournalsMutated={() => {
+                    void loadActiveEntry(selectedEntryId);
+                    void loadJournals(activeWorldId);
+                  }}
                 />
-              ) : section === 'journals' ? (
-                activeWorldId ? (
-                  <JournalView
-                    worldId={activeWorldId}
-                    worldName={activeWorldName}
-                    entries={entries}
-                    initialJournalId={selectedJournalId}
-                    onSelectJournalId={setSelectedJournalId}
-                    onNavigateEntry={navigateToEntry}
-                    onJournalsMutated={() => void loadActiveEntry(selectedEntryId)}
-                  />
-                ) : null
-              ) : activeEntry ? (
-                <div className="editor-container">
-                  <input
-                    className="entry-title-input"
-                    value={activeEntry.title}
-                    onChange={(e) => {
-                      setActiveEntry({ ...activeEntry, title: e.target.value });
-                      setDirtyEntry(true);
-                    }}
-                    placeholder="Entry Title..."
-                  />
+              ) : (
+                <main className="workspace" />
+              )
+            ) : (
+              <div ref={globalStageRef} className="global-stage">
+                <main className="workspace">
+                  {section === 'settings' ? (
+                    <SettingsView
+                      tab={settingsTab}
+                      settings={appSettings}
+                      worlds={worlds}
+                      activeWorld={worlds.find((w) => w.id === activeWorldId) || null}
+                      entries={entries}
+                      journalsCount={journals.length}
+                      onWorldUpdated={() => void loadWorlds()}
+                      onPreviewAppearance={handlePreviewAppearance}
+                      onSettingsSaved={setAppSettings}
+                      onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}
+                    />
+                  ) : activeEntry ? (
+                  <div className="editor-container">
+                    {/* Compact Entry Action Bar */}
+                    <div className="entry-header-bar">
+                      <div className="entry-header-left">
+                        <nav className="breadcrumbs" style={{ marginBottom: 0 }} aria-label="Entry hierarchy">
+                          {entryContext?.ancestors.map((anc) => (
+                            <React.Fragment key={anc.id}>
+                              <button type="button" onClick={() => navigateToEntry(anc.id)}>
+                                {anc.title}
+                              </button>
+                              <ChevronRight size={12} />
+                            </React.Fragment>
+                          ))}
+                          <span style={{ color: 'var(--text)', fontWeight: 600 }}>{activeEntry.title || 'Untitled'}</span>
+                        </nav>
 
-                  {/* Metadata Bar */}
-                  <div className="meta-bar">
-                    <select
-                      className="meta-select"
-                      value={activeEntry.kind}
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
+                          onClick={() => setDetailsOpen((o) => !o)}
+                          title="Toggle metadata and properties"
+                        >
+                          <SlidersHorizontal size={12} />
+                          Details
+                          {Object.keys(activeEntry.properties || {}).length > 0 && (
+                            <span className="muted" style={{ fontSize: 11 }}>
+                              ({Object.keys(activeEntry.properties).length})
+                            </span>
+                          )}
+                          {detailsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        </button>
+                      </div>
+
+                      <div className="entry-header-right">
+                        {savingEntry ? (
+                          <span className="save-status">Saving...</span>
+                        ) : dirtyEntry ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={handleSaveEntry}
+                            title="Save changes (Ctrl/Cmd+S)"
+                          >
+                            <Save size={13} /> Save
+                          </button>
+                        ) : (
+                          <span className="save-status saved" title="All changes saved">
+                            <Check size={13} /> Saved
+                          </span>
+                        )}
+
+                        <a
+                          className="btn btn-sm"
+                          href={api.entryPdfUrl(activeEntry.id)}
+                          style={{ textDecoration: 'none' }}
+                          title="Download print-ready A4 PDF of this entry"
+                        >
+                          <FileDown size={13} /> PDF
+                        </a>
+
+                        <button
+                          type="button"
+                          className="btn btn-icon btn-danger"
+                          onClick={handleDeleteEntry}
+                          title="Delete Entry"
+                          aria-label="Delete Entry"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${mapPanelOpen ? 'btn-active-accent' : ''}`}
+                          onClick={() => setMapPanelOpen((open) => !open)}
+                          title={mapPanelOpen ? 'Collapse Map Panel' : 'Open Map Panel'}
+                        >
+                          {mapPanelOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
+                          <MapIcon size={13} />
+                          Map
+                          {activeEntry.map_asset && entryPins.length > 0 && (
+                            <span style={{ fontSize: 11, opacity: 0.8 }}>({entryPins.length})</span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Inline-Editable Document Title */}
+                    <input
+                      className="entry-title-input"
+                      value={activeEntry.title}
                       onChange={(e) => {
-                        setActiveEntry({ ...activeEntry, kind: e.target.value as EntryKind });
+                        setActiveEntry({ ...activeEntry, title: e.target.value });
                         setDirtyEntry(true);
                       }}
-                    >
-                      <option value="lore">Lore</option>
-                      <option value="location">Location</option>
-                      <option value="character">Character</option>
-                      <option value="objective">Objective</option>
-                      <option value="other">Other</option>
-                    </select>
+                      placeholder="Entry Title..."
+                    />
 
-                    <select
-                      className="meta-select"
-                      value={activeEntry.visibility}
-                      onChange={(e) => {
-                        setActiveEntry({ ...activeEntry, visibility: e.target.value as Visibility });
-                        setDirtyEntry(true);
-                      }}
-                    >
-                      <option value="private">Private</option>
-                      <option value="shared">Shared (Player-Ready)</option>
-                    </select>
-
-                    <select
-                      className="meta-select"
-                      value={activeEntry.parent_id || ''}
-                      onChange={(e) => handleMoveParent(e.target.value)}
-                      title="Parent Entry"
-                    >
-                      <option value="">Parent: Root</option>
-                      {entries
-                        .filter((e) => e.id !== activeEntry.id)
-                        .map((e) => (
-                          <option key={e.id} value={e.id}>
-                            Parent: {e.title}
-                          </option>
-                        ))}
-                    </select>
-
-                    <div style={{ flex: 1 }} />
-
-                    <a
-                      className="btn btn-sm"
-                      href={api.entryPdfUrl(activeEntry.id)}
-                      style={{ textDecoration: 'none' }}
-                      title="Download print-ready A4 PDF of this entry with clickable links to related entries"
-                    >
-                      <FileDown size={13} /> Export PDF
-                    </a>
-
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={handleDeleteEntry}
-                    >
-                      <Trash2 size={13} /> Delete
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={savingEntry}
-                      onClick={handleSaveEntry}
-                    >
-                      <Save size={13} /> {savingEntry ? 'Saving...' : dirtyEntry ? 'Save*' : 'Saved'}
-                    </button>
-                  </div>
-
-                  {/* Shared World-Level Property Selector */}
-                  <div className="props-box">
-                    <form
-                      onSubmit={handleAddProperty}
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
-                    >
-                      <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-                        Properties:
-                      </span>
-                      <select
-                        className="meta-select"
-                        value={selectedPropKey}
-                        onChange={(e) => setSelectedPropKey(e.target.value)}
-                        aria-label="Property Key"
-                      >
-                        {propertyKeys.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                        <option value="__custom__">+ Add new key...</option>
-                      </select>
-                      {selectedPropKey === '__custom__' && (
-                        <input
-                          className="meta-input"
-                          placeholder="New property name (lowercase)..."
-                          value={customPropKey}
-                          onChange={(e) => setCustomPropKey(e.target.value)}
-                          autoFocus
-                        />
-                      )}
-                      <input
-                        className="meta-input"
-                        placeholder="Value"
-                        value={propVal}
-                        onChange={(e) => setPropVal(e.target.value)}
-                      />
-                      <button type="submit" className="btn btn-sm">
-                        <Plus size={12} /> Set
-                      </button>
-                    </form>
-                    {Object.keys(activeEntry.properties || {}).length > 0 && (
-                      <div className="props-grid">
-                        {Object.entries(activeEntry.properties)
+                    {/* Slim Inline Metadata Summary when Details Drawer is Collapsed */}
+                    {!detailsOpen && (
+                      <div className="entry-summary-strip">
+                        <span className={`kind-badge kind-${activeEntry.kind}`}>{activeEntry.kind}</span>
+                        <span className="entry-summary-tag">{activeEntry.visibility}</span>
+                        {Object.entries(activeEntry.properties || {})
                           .sort(([a], [b]) => a.localeCompare(b))
                           .map(([k, v]) => (
-                            <span key={k} className="prop-chip">
+                            <span key={k} className="entry-summary-tag">
                               <strong>{k}:</strong> {v}
-                              <button
-                                type="button"
-                                className="btn btn-ghost"
-                                style={{ padding: 0, border: 'none' }}
-                                onClick={() => handleRemoveProperty(k)}
-                                title="Remove property"
-                              >
-                                <X size={12} />
-                              </button>
                             </span>
                           ))}
                       </div>
                     )}
+
+                    {/* Collapsible Metadata & Properties Drawer */}
+                    {detailsOpen && (
+                      <div className="details-drawer">
+                        <div className="details-meta-row">
+                          <select
+                            className="meta-select"
+                            value={activeEntry.kind}
+                            onChange={(e) => {
+                              setActiveEntry({ ...activeEntry, kind: e.target.value as EntryKind });
+                              setDirtyEntry(true);
+                            }}
+                          >
+                            <option value="lore">Lore</option>
+                            <option value="location">Location</option>
+                            <option value="character">Character</option>
+                            <option value="objective">Objective</option>
+                            <option value="other">Other</option>
+                          </select>
+
+                          <select
+                            className="meta-select"
+                            value={activeEntry.visibility}
+                            onChange={(e) => {
+                              setActiveEntry({ ...activeEntry, visibility: e.target.value as Visibility });
+                              setDirtyEntry(true);
+                            }}
+                          >
+                            <option value="private">Private</option>
+                            <option value="shared">Shared (Player-Ready)</option>
+                          </select>
+
+                          <select
+                            className="meta-select"
+                            value={activeEntry.parent_id || ''}
+                            onChange={(e) => handleMoveParent(e.target.value)}
+                            title="Parent Entry"
+                          >
+                            <option value="">Parent: Root</option>
+                            {entries
+                              .filter((e) => e.id !== activeEntry.id)
+                              .map((e) => (
+                                <option key={e.id} value={e.id}>
+                                  Parent: {e.title}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <form
+                            onSubmit={handleAddProperty}
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                          >
+                            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
+                              Properties:
+                            </span>
+                            <select
+                              className="meta-select"
+                              value={selectedPropKey}
+                              onChange={(e) => setSelectedPropKey(e.target.value)}
+                              aria-label="Property Key"
+                            >
+                              {propertyKeys.map((k) => (
+                                <option key={k} value={k}>
+                                  {k}
+                                </option>
+                              ))}
+                              <option value="__custom__">+ Add new key...</option>
+                            </select>
+                            {selectedPropKey === '__custom__' && (
+                              <input
+                                className="meta-input"
+                                placeholder="New property name (lowercase)..."
+                                value={customPropKey}
+                                onChange={(e) => setCustomPropKey(e.target.value)}
+                                autoFocus
+                              />
+                            )}
+                            <input
+                              className="meta-input"
+                              placeholder="Value"
+                              value={propVal}
+                              onChange={(e) => setPropVal(e.target.value)}
+                            />
+                            <button type="submit" className="btn btn-sm">
+                              <Plus size={12} /> Set
+                            </button>
+                          </form>
+                          {Object.keys(activeEntry.properties || {}).length > 0 && (
+                            <div className="props-grid">
+                              {Object.entries(activeEntry.properties)
+                                .sort(([a], [b]) => a.localeCompare(b))
+                                .map(([k, v]) => (
+                                  <span key={k} className="prop-chip">
+                                    <strong>{k}:</strong> {v}
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost"
+                                      style={{ padding: 0, border: 'none' }}
+                                      onClick={() => handleRemoveProperty(k)}
+                                      title="Remove property"
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </span>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Centered Rich Tiptap Editor with [[ Autocomplete */}
+                    <WikiEditor
+                      docKey={activeEntry.id}
+                      worldId={activeWorldId}
+                      value={activeEntry.content_md}
+                      entries={entries}
+                      onChange={(md) => {
+                        setActiveEntry((prev) => (prev ? { ...prev, content_md: md } : prev));
+                        setDirtyEntry(true);
+                      }}
+                      onNavigateEntry={navigateToEntry}
+                    />
                   </div>
+                ) : (
+                  <div style={{ textAlign: 'center', paddingTop: 80 }}>
+                    <Globe2 size={36} style={{ opacity: 0.35, marginBottom: 10 }} />
+                    <p className="muted">Select an entry from the Wiki Tree or create a new one.</p>
+                  </div>
+                )}
+              </main>
 
-                  {/* Rich Tiptap Editor with [[ Autocomplete */}
-                  <WikiEditor
-                    docKey={activeEntry.id}
-                    worldId={activeWorldId}
-                    value={activeEntry.content_md}
-                    entries={entries}
-                    onChange={(md) => {
-                      setActiveEntry((prev) => (prev ? { ...prev, content_md: md } : prev));
-                      setDirtyEntry(true);
-                    }}
-                    onNavigateEntry={navigateToEntry}
+              {/* Hidden file input for attaching/replacing maps */}
+              <input
+                ref={mapUploadInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                style={{ display: 'none' }}
+                onChange={handleUploadMap}
+              />
+
+              {/* Collapsible & Draggable Right-Hand Map Panel in Global View */}
+              {mapPanelOpen && activeEntry && (section === 'wiki' || section === 'maps') && (
+                <>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Resize editor and map panel"
+                    className={`split-resizer ${draggingGlobalMap ? 'dragging' : ''}`}
+                    onMouseDown={startGlobalMapResize}
+                    onDoubleClick={() => setGlobalMapPct(44)}
+                    title="Drag to resize • Double-click to reset"
                   />
-
-                  {/* Interactive Map & Pins Section */}
-                  <div className="map-section">
+                  <aside className="global-map-panel" style={{ flexBasis: `${globalMapPct}%` }}>
                     {activeEntry.map_asset ? (
-                      <>
+                      <div className="global-map-panel-body">
                         <MapCanvas
                           worldId={activeWorldId}
                           mapEntryId={activeEntry.id}
-                          mapTitle={`${activeEntry.title} — Interactive Map`}
+                          mapTitle={`${activeEntry.title} — Map`}
                           asset={activeEntry.map_asset}
                           pins={entryPins}
                           entries={entries}
                           editable={true}
+                          fullHeight={true}
+                          headerActions={
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                disabled={uploadingMap}
+                                onClick={() => mapUploadInputRef.current?.click()}
+                                title="Replace map image (pin positions stay intact)"
+                              >
+                                <Upload size={12} /> Replace
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={handleDetachMap}
+                                title="Remove map from this entry"
+                              >
+                                Remove
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-icon btn-ghost"
+                                onClick={() => setMapPanelOpen(false)}
+                                title="Collapse Map Panel"
+                                aria-label="Collapse Map Panel"
+                              >
+                                <PanelRightClose size={15} />
+                              </button>
+                            </>
+                          }
                           onPinsChanged={() => void loadActiveEntry(activeEntry.id)}
                           onEntryCreated={() => void loadTree(activeWorldId)}
                           onNavigateEntry={navigateToEntry}
                         />
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '8px 14px',
-                            borderTop: '1px solid var(--border)',
-                            fontSize: 12,
-                          }}
-                        >
-                          <span className="muted">
-                            Normalized coordinates preserve pins if you replace the map with a higher-res export.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="global-map-panel-bar">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
+                            <MapIcon size={14} style={{ color: 'var(--accent)' }} />
+                            {activeEntry.title} — Map
                           </span>
-                          <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-icon btn-ghost"
+                            onClick={() => setMapPanelOpen(false)}
+                            title="Collapse Map Panel"
+                            aria-label="Collapse Map Panel"
+                          >
+                            <PanelRightClose size={15} />
+                          </button>
+                        </div>
+                        <div className="global-map-panel-body">
+                          <div className="global-map-empty">
+                            <MapIcon size={28} style={{ color: 'var(--text-muted)', opacity: 0.6 }} />
+                            <strong style={{ fontSize: 14 }}>No map attached yet</strong>
+                            <p className="muted" style={{ margin: 0, textAlign: 'center', maxWidth: 280 }}>
+                              Upload PNG, JPG, WebP, or SVG to turn this entry into an interactive atlas layer.
+                            </p>
                             <button
                               type="button"
-                              className="btn btn-sm"
+                              className="btn btn-primary btn-sm"
                               disabled={uploadingMap}
                               onClick={() => mapUploadInputRef.current?.click()}
                             >
-                              <Upload size={12} /> Replace Map
-                            </button>
-                            <button type="button" className="btn btn-danger btn-sm" onClick={handleDetachMap}>
-                              Remove Map
+                              <Upload size={13} /> {uploadingMap ? 'Uploading...' : 'Upload Map'}
                             </button>
                           </div>
                         </div>
                       </>
-                    ) : (
-                      <div
-                        style={{
-                          padding: 20,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <MapIcon size={18} style={{ color: 'var(--text-muted)' }} />
-                          <div>
-                            <strong style={{ fontSize: 14 }}>Attach a Map or Annotated Diagram</strong>
-                            <div className="muted" style={{ fontSize: 12 }}>
-                              Upload PNG, JPG, WebP, or SVG to turn this entry into a clickable atlas layer.
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={uploadingMap}
-                          onClick={() => mapUploadInputRef.current?.click()}
-                        >
-                          <Upload size={13} /> {uploadingMap ? 'Uploading...' : 'Upload Map'}
-                        </button>
-                      </div>
                     )}
-                    <input
-                      ref={mapUploadInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                      style={{ display: 'none' }}
-                      onChange={handleUploadMap}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div style={{ textAlign: 'center', paddingTop: 80 }}>
-                  <Globe2 size={36} style={{ opacity: 0.35, marginBottom: 10 }} />
-                  <p className="muted">Select an entry from the Wiki Tree or create a new one.</p>
-                </div>
+                  </aside>
+                </>
               )}
-            </main>
+            </div>
+            )}
           </>
         )}
       </div>

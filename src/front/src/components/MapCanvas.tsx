@@ -34,6 +34,7 @@ interface MapCanvasProps {
   focusedPinId?: string | null;
   editable?: boolean;
   fullHeight?: boolean;
+  headerActions?: React.ReactNode;
   onPinsChanged: () => void;
   onEntryCreated?: (entryId: string) => void;
   onNavigateEntry: (entryId: string) => void;
@@ -49,6 +50,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   focusedPinId,
   editable = false,
   fullHeight = false,
+  headerActions,
   onPinsChanged,
   onEntryCreated,
   onNavigateEntry,
@@ -56,6 +58,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const userInteractedRef = useRef(false);
+  const isAutoFittingRef = useRef(false);
+  const focusedPinIdRef = useRef<string | null | undefined>(focusedPinId);
+  focusedPinIdRef.current = focusedPinId;
 
   const [placingMode, setPlacingMode] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -147,25 +153,66 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       [height, width],
     ];
 
+    userInteractedRef.current = false;
+
     const map = L.map(containerRef.current, {
       crs: L.CRS.Simple,
-      minZoom: -3,
-      maxZoom: 3,
-      zoomSnap: 0.25,
+      minZoom: -5,
+      maxZoom: 4,
+      zoomSnap: 0,
+      zoomDelta: 0.25,
+      wheelPxPerZoomLevel: 90,
       attributionControl: false,
     });
 
+    const fitExact = (animate = false) => {
+      const size = map.getSize();
+      if (size.x <= 0 || size.y <= 0) return;
+      isAutoFittingRef.current = true;
+      map.fitBounds(bounds, { padding: [0, 0], animate });
+      isAutoFittingRef.current = false;
+    };
+
     L.imageOverlay(asset.url, bounds).addTo(map);
-    map.fitBounds(bounds);
+    fitExact(false);
+
+    const markUserInteracted = () => {
+      if (!isAutoFittingRef.current) {
+        userInteractedRef.current = true;
+      }
+    };
+    map.on('dragstart', markUserInteracted);
+    map.on('zoomstart', markUserInteracted);
 
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
     markersLayerRef.current = layer;
 
-    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 150);
+    const resizeTimer = window.setTimeout(() => {
+      map.invalidateSize({ animate: false });
+      if (!userInteractedRef.current && !focusedPinIdRef.current) {
+        fitExact(false);
+      }
+    }, 150);
+
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        map.invalidateSize({ animate: false });
+        if (!userInteractedRef.current && !focusedPinIdRef.current) {
+          fitExact(false);
+        }
+      });
+    });
+    ro.observe(containerRef.current);
 
     return () => {
       window.clearTimeout(resizeTimer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+      map.off('dragstart', markUserInteracted);
+      map.off('zoomstart', markUserInteracted);
       map.remove();
       mapRef.current = null;
       markersLayerRef.current = null;
@@ -280,10 +327,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const resetView = () => {
     const map = mapRef.current;
     if (!map) return;
-    map.fitBounds([
-      [0, 0],
-      [height, width],
-    ]);
+    userInteractedRef.current = false;
+    isAutoFittingRef.current = true;
+    map.fitBounds(
+      [
+        [0, 0],
+        [height, width],
+      ],
+      { padding: [0, 0], animate: true }
+    );
+    window.setTimeout(() => {
+      isAutoFittingRef.current = false;
+    }, 300);
   };
 
   const beginEditPin = (pin: MapPin) => {
@@ -440,6 +495,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
               <Plus size={13} /> {placingMode ? 'Click Map to Place...' : 'Place Pin'}
             </button>
           )}
+
+          {headerActions}
         </div>
       </div>
 

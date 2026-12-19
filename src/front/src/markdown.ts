@@ -1,3 +1,9 @@
+function normalizeWrappingSpaces(text: string): string {
+  // Replace non-breaking spaces (often introduced by pasting from rich text / contenteditable)
+  // with regular breakable spaces so paragraphs wrap cleanly at word boundaries.
+  return text.replace(/\u00A0/g, ' ');
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -7,7 +13,7 @@ function escapeHtml(text: string): string {
 }
 
 function renderInlineMarkdown(text: string, titleLookup?: Record<string, string>): string {
-  let out = escapeHtml(text);
+  let out = escapeHtml(normalizeWrappingSpaces(text));
 
   // Wikilinks: [[entry:<id>|Label]] or [[entry:<id>]]
   out = out.replace(
@@ -175,7 +181,7 @@ export function markdownToHtml(md: string, titleLookup?: Record<string, string>)
 
 function serializeInline(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    return node.textContent || '';
+    return normalizeWrappingSpaces(node.textContent || '');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return '';

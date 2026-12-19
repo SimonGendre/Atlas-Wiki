@@ -361,10 +361,10 @@ func seedIfEmpty(conn *sql.DB) error {
 		return err
 	}
 
-	rootContent := "# Welcome to Aethelgard\n\nAethelgard is a fractured coastal realm known for its cliffside archives and mist-veiled archipelagos.\n\nKey starting points:\n- Capital city: [[entry:" + cityID + "|Highspire]]\n- Notable scholar: [[entry:" + charID + "|Archivist Lyra]]\n- Current mystery: [[entry:" + objID + "|The Sunken Lantern]]\n\nUpload a map image to this entry to begin placing clickable pins."
-	cityContent := "# Highspire\n\nBuilt into chalk cliffs above the Salt Reach, Highspire houses the Grand Observatory and the tidal locks.\n\n[[entry:" + charID + "|Archivist Lyra]] maintains the lower vaults here, where rumors of [[entry:" + objID + "|The Sunken Lantern]] first surfaced."
-	charContent := "# Archivist Lyra\n\nKeeper of cartographic records in [[entry:" + cityID + "|Highspire]]. She believes old harbor charts point toward [[entry:" + objID + "|The Sunken Lantern]]."
-	objContent := "# The Sunken Lantern\n\nAn ancient navigational beacon lost beneath the outer shoals of [[entry:" + rootID + "|Aethelgard]]. Recovering its prism could reopen the northern sea lanes."
+	rootContent := "Aethelgard is a fractured coastal realm known for its cliffside archives and mist-veiled archipelagos.\n\n## Key Starting Points\n\n- Capital city: [[entry:" + cityID + "|Highspire]]\n- Notable scholar: [[entry:" + charID + "|Archivist Lyra]]\n- Current mystery: [[entry:" + objID + "|The Sunken Lantern]]\n\nSwitch to the **Map** tab to upload a map image and begin placing clickable pins."
+	cityContent := "Built into chalk cliffs above the Salt Reach, Highspire houses the Grand Observatory and the tidal locks.\n\n[[entry:" + charID + "|Archivist Lyra]] maintains the lower vaults here, where rumors of [[entry:" + objID + "|The Sunken Lantern]] first surfaced."
+	charContent := "Keeper of cartographic records in [[entry:" + cityID + "|Highspire]]. She believes old harbor charts point toward [[entry:" + objID + "|The Sunken Lantern]]."
+	objContent := "An ancient navigational beacon lost beneath the outer shoals of [[entry:" + rootID + "|Aethelgard]]. Recovering its prism could reopen the northern sea lanes."
 
 	entries := []struct {
 		id, parent, title, kind, content, props string

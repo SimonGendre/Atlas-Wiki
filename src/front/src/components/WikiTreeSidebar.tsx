@@ -5,19 +5,25 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Globe2,
+  Home,
   LogOut,
   Map as MapIcon,
   Moon,
   Palette,
   Plus,
+  Search,
   Settings,
   Shield,
   Sun,
   User,
+  X,
 } from 'lucide-react';
 import type {
   EntryKind,
   EntrySummary,
+  Journal,
   ProfileSettings,
   SectionMode,
   SettingsTab,
@@ -26,39 +32,58 @@ import type {
 
 const KINDS: Array<'all' | EntryKind> = ['all', 'lore', 'location', 'character', 'objective', 'other'];
 
+function formatShortDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
 interface WikiTreeSidebarProps {
   entries: EntrySummary[];
+  journals: Journal[];
   section: SectionMode;
   selectedEntryId: string | null;
+  selectedJournalId: string | null;
   settingsTab: SettingsTab;
   themeMode: ThemeMode;
   authDisabled: boolean;
   profile: ProfileSettings;
   onSelectSection: (section: SectionMode) => void;
   onSelectEntry: (entryId: string) => void;
+  onSelectJournal: (journalId: string | null) => void;
   onCreateEntry: (parentId: string | null) => void;
   onSelectSettingsTab: (tab: SettingsTab) => void;
+  onGoHome: () => void;
   onToggleTheme: () => void;
   onLogout: () => void;
 }
 
 export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
   entries,
+  journals,
   section,
   selectedEntryId,
+  selectedJournalId,
   settingsTab,
   themeMode,
   authDisabled,
   profile,
   onSelectSection,
   onSelectEntry,
+  onSelectJournal,
   onCreateEntry,
   onSelectSettingsTab,
+  onGoHome,
   onToggleTheme,
   onLogout,
 }) => {
   const [kindFilter, setKindFilter] = useState<'all' | EntryKind>('all');
+  const [searchFilter, setSearchFilter] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [recentOpen, setRecentOpen] = useState(false);
 
   const childrenMap = useMemo(() => {
     const map: Record<string, EntrySummary[]> = { __root__: [] };
@@ -73,10 +98,66 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
 
   const mapEntries = useMemo(() => entries.filter((e) => e.has_map), [entries]);
 
+  const recentEntries = useMemo(() => {
+    return [...entries]
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 4);
+  }, [entries]);
+
+  const recentJournals = useMemo(() => journals.slice(0, 10), [journals]);
+
+  const recentlyMentionedEntries = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: EntrySummary[] = [];
+    for (const j of journals) {
+      for (const m of j.mentions || []) {
+        if (!seen.has(m.id)) {
+          seen.add(m.id);
+          ordered.push(m);
+          if (ordered.length >= 8) return ordered;
+        }
+      }
+    }
+    return ordered;
+  }, [journals]);
+
+  const parentIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const key of Object.keys(childrenMap)) {
+      if (key !== '__root__' && childrenMap[key].length > 0) set.add(key);
+    }
+    return Array.from(set);
+  }, [childrenMap]);
+
+  const allCollapsed = parentIds.length > 0 && parentIds.every((id) => collapsed[id]);
+
+  const toggleAllCollapsed = () => {
+    if (allCollapsed) {
+      setCollapsed({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const id of parentIds) next[id] = true;
+      setCollapsed(next);
+    }
+  };
+
+  const trimmedQuery = searchFilter.trim().toLowerCase();
+  const isFiltering = kindFilter !== 'all' || trimmedQuery !== '';
+
   const filteredFlat = useMemo(() => {
-    if (kindFilter === 'all') return [];
-    return entries.filter((e) => e.kind === kindFilter);
-  }, [entries, kindFilter]);
+    if (!isFiltering) return [];
+    return entries.filter((e) => {
+      if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
+      if (trimmedQuery) {
+        return (
+          e.title.toLowerCase().includes(trimmedQuery) ||
+          e.kind.toLowerCase().includes(trimmedQuery) ||
+          (e.excerpt || '').toLowerCase().includes(trimmedQuery)
+        );
+      }
+      return true;
+    });
+  }, [entries, kindFilter, trimmedQuery, isFiltering]);
 
   const toggleCollapse = (id: string, ev: React.MouseEvent) => {
     ev.stopPropagation();
@@ -104,7 +185,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         <div key={entry.id}>
           <div
             className={`tree-row ${selectedEntryId === entry.id && section === 'wiki' ? 'selected' : ''}`}
-            style={{ paddingLeft: 6 + depth * 14 }}
+            style={{ paddingLeft: 8 + depth * 15 }}
             onClick={() => {
               onSelectSection('wiki');
               onSelectEntry(entry.id);
@@ -115,6 +196,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
               className="tree-caret"
               onClick={(ev) => toggleCollapse(entry.id, ev)}
               style={{ visibility: kids.length > 0 ? 'visible' : 'hidden' }}
+              aria-label={isCollapsed ? 'Expand' : 'Collapse'}
             >
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
@@ -178,6 +260,29 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
             >
               <Plus size={14} /> New Entry
             </button>
+
+            <div className="sidebar-filter-input-wrap">
+              <Search size={13} className="sidebar-filter-icon" />
+              <input
+                type="text"
+                className="sidebar-filter-input"
+                value={searchFilter}
+                onChange={(e) => setSearchFilter(e.target.value)}
+                placeholder="Filter entries..."
+                aria-label="Filter wiki entries"
+              />
+              {searchFilter && (
+                <button
+                  type="button"
+                  className="sidebar-filter-clear"
+                  onClick={() => setSearchFilter('')}
+                  title="Clear filter"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
             <div className="kind-filters">
               {KINDS.map((k) => (
                 <button
@@ -193,12 +298,31 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
           </div>
 
           <div className="sidebar-scroll">
+            <div className="sidebar-section-header">
+              <span>
+                {isFiltering ? `Matches (${filteredFlat.length})` : `Wiki Tree (${entries.length})`}
+              </span>
+              {!isFiltering && parentIds.length > 0 && (
+                <button
+                  type="button"
+                  className="sidebar-link-btn"
+                  onClick={toggleAllCollapsed}
+                >
+                  {allCollapsed ? 'Expand all' : 'Collapse all'}
+                </button>
+              )}
+            </div>
+
             {entries.length === 0 ? (
               <div className="muted" style={{ padding: 12 }}>
                 No entries yet. Click “New Entry” to start writing.
               </div>
-            ) : kindFilter === 'all' ? (
+            ) : !isFiltering ? (
               renderTree('__root__', 0)
+            ) : filteredFlat.length === 0 ? (
+              <div className="muted" style={{ padding: 12 }}>
+                No entries match your filter.
+              </div>
             ) : (
               filteredFlat.map((entry) => (
                 <div
@@ -212,18 +336,48 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                 </div>
               ))
             )}
+
+            {/* Collapsible Recently Updated quick access */}
+            {!isFiltering && recentEntries.length > 0 && (
+              <div className="sidebar-recent-block">
+                <button
+                  type="button"
+                  className="sidebar-collapsible-trigger"
+                  aria-expanded={recentOpen}
+                  onClick={() => setRecentOpen((open) => !open)}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {recentOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    <Clock size={11} />
+                    Recently Updated ({recentEntries.length})
+                  </span>
+                </button>
+                {recentOpen &&
+                  recentEntries.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={`sidebar-recent-row ${selectedEntryId === entry.id ? 'selected' : ''}`}
+                      onClick={() => onSelectEntry(entry.id)}
+                    >
+                      <span className="tree-title">{entry.title}</span>
+                      <span className="sidebar-recent-date">{formatShortDate(entry.updated_at)}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
         </>
       )}
 
       {section === 'maps' && (
         <div className="sidebar-scroll">
-          <div className="muted" style={{ padding: '6px 8px 10px', fontSize: 12 }}>
-            Entries with an attached map image:
+          <div className="sidebar-section-header">
+            <span>Attached Maps ({mapEntries.length})</span>
           </div>
           {mapEntries.length === 0 ? (
             <div className="muted" style={{ padding: 12 }}>
-              No maps attached yet. Open any wiki entry and upload a map image.
+              No maps attached yet. Open any wiki entry and click Map to upload an image.
             </div>
           ) : (
             mapEntries.map((entry) => (
@@ -245,19 +399,82 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
 
       {section === 'journals' && (
         <div className="sidebar-scroll">
-          <div className="muted" style={{ padding: 12, lineHeight: 1.5 }}>
-            Viewing chronological session recaps. Mentions written with <code>[[</code> automatically link back to wiki entries.
+          <div className="sidebar-section-header">
+            <span>Recent Journals ({recentJournals.length})</span>
+            {selectedJournalId && (
+              <button
+                type="button"
+                className="sidebar-link-btn"
+                onClick={() => onSelectJournal(null)}
+              >
+                All sessions
+              </button>
+            )}
+          </div>
+
+          {recentJournals.length === 0 ? (
+            <div className="muted" style={{ padding: '4px 8px 14px', lineHeight: 1.5 }}>
+              No session journals yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {recentJournals.map((j) => (
+                <button
+                  key={j.id}
+                  type="button"
+                  className={`sidebar-recent-row ${selectedJournalId === j.id ? 'selected' : ''}`}
+                  onClick={() => onSelectJournal(j.id)}
+                >
+                  <span className="tree-title">
+                    <strong style={{ marginRight: 5 }}>#{j.session_num}</strong>
+                    {j.title}
+                  </span>
+                  <span className="sidebar-recent-date">
+                    {formatShortDate(j.real_date) || j.real_date}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="sidebar-recent-block">
+            <div className="sidebar-section-header">
+              <span>Recently Mentioned</span>
+            </div>
+            {recentlyMentionedEntries.length === 0 ? (
+              <div className="muted" style={{ padding: '4px 8px', fontSize: 12, lineHeight: 1.5 }}>
+                Mention wiki entries with <code>[[</code> in a session to quick-jump here.
+              </div>
+            ) : (
+              recentlyMentionedEntries.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="sidebar-recent-row"
+                  onClick={() => {
+                    onSelectSection('wiki');
+                    onSelectEntry(entry.id);
+                  }}
+                >
+                  <span className="tree-title">{entry.title}</span>
+                  <span className={`kind-badge kind-${entry.kind}`} style={{ fontSize: 10 }}>
+                    {entry.kind.slice(0, 3)}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
         </div>
       )}
 
       {section === 'settings' && (
         <div className="sidebar-scroll">
-          <div className="muted" style={{ padding: '6px 8px 10px', fontSize: 12 }}>
-            Settings
+          <div className="sidebar-section-header">
+            <span>Settings</span>
           </div>
           {(
             [
+              { id: 'world', label: 'World Dashboard', icon: Globe2 },
               { id: 'appearance', label: 'Appearance & Fonts', icon: Palette },
               { id: 'backups', label: 'Backups & Exports', icon: Archive },
               { id: 'security', label: 'Security', icon: Shield },
@@ -300,6 +517,16 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         </button>
 
         <div className="sidebar-quick-actions">
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={onGoHome}
+            title="Home"
+            aria-label="Home"
+          >
+            <Home size={14} />
+          </button>
+
           <button
             type="button"
             className={`btn btn-sm sidebar-quick-btn ${section === 'settings' ? 'active' : ''}`}
