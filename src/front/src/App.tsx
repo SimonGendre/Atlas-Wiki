@@ -8,17 +8,13 @@ import {
   Compass,
   FileDown,
   Globe2,
-  LayoutPanelLeft,
   Map as MapIcon,
-  PanelRightClose,
-  PanelRightOpen,
+  Network,
   Plus,
   Save,
   Search,
   SlidersHorizontal,
-  SplitSquareHorizontal,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -33,7 +29,6 @@ import type {
   MapPin,
   SectionMode,
   SettingsTab,
-  ViewMode,
   Visibility,
   World,
 } from './types';
@@ -46,8 +41,7 @@ import {
 } from './theme';
 import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { WikiEditor } from './components/WikiEditor';
-import { MapCanvas } from './components/MapCanvas';
-import { CurrentView } from './components/CurrentView';
+import { EntrySidePanel, type SidePanelTab } from './components/EntrySidePanel';
 import { JournalView } from './components/JournalView';
 import { QuickSearchModal } from './components/QuickSearchModal';
 import { SettingsView } from './components/SettingsView';
@@ -70,7 +64,6 @@ export default function App() {
   // Parse URL params for deep linking & browser back/forward history
   const parseLocationParams = () => {
     const sp = new URLSearchParams(window.location.search);
-    const viewParam = sp.get('view');
     const secParam = sp.get('section');
     const tabParam = sp.get('tab');
     const journalParam = sp.get('journal') || undefined;
@@ -86,7 +79,6 @@ export default function App() {
       entry: sp.get('entry') || undefined,
       journal: journalParam,
       settingsTab,
-      view: (viewParam === 'current' ? 'current' : 'global') as ViewMode,
       section: (
         secParam === 'settings'
           ? 'settings'
@@ -109,7 +101,6 @@ export default function App() {
   const [newWorldName, setNewWorldName] = useState('');
   const [newWorldDesc, setNewWorldDesc] = useState('');
 
-  const [viewMode, setViewMode] = useState<ViewMode>(() => initialParamsRef.current.view);
   const [section, setSection] = useState<SectionMode>(() => initialParamsRef.current.section);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => initialParamsRef.current.settingsTab);
   const [entries, setEntries] = useState<EntrySummary[]>([]);
@@ -130,11 +121,13 @@ export default function App() {
   const [uploadingMap, setUploadingMap] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [mapPanelOpen, setMapPanelOpen] = useState(false);
-  const [globalMapPct, setGlobalMapPct] = useState<number>(44);
-  const [draggingGlobalMap, setDraggingGlobalMap] = useState(false);
+  const [sidePanelOpen, setSidePanelOpen] = useState(false);
+  const [sideTab, setSideTab] = useState<SidePanelTab>('map');
+  const [mapPanelPct, setMapPanelPct] = useState<number>(50);
+  const [relatedPanelPct, setRelatedPanelPct] = useState<number>(34);
+  const [draggingSidePanel, setDraggingSidePanel] = useState(false);
   const globalStageRef = useRef<HTMLDivElement | null>(null);
-  const lastAutoMapEntryIdRef = useRef<string | null>(null);
+  const lastAutoSideEntryIdRef = useRef<string | null>(null);
 
   // Reusable property selector draft
   const [selectedPropKey, setSelectedPropKey] = useState<string>('');
@@ -242,11 +235,11 @@ export default function App() {
 
   const loadActiveEntry = useCallback(async (entryId: string | null) => {
     if (!entryId) {
-      lastAutoMapEntryIdRef.current = null;
+      lastAutoSideEntryIdRef.current = null;
       setActiveEntry(null);
       setEntryContext(null);
       setEntryPins([]);
-      setMapPanelOpen(false);
+      setSidePanelOpen(false);
       return;
     }
     const [entry, ctx] = await Promise.all([
@@ -256,9 +249,15 @@ export default function App() {
     setActiveEntry(entry);
     setEntryContext(ctx);
     setDirtyEntry(false);
-    if (lastAutoMapEntryIdRef.current !== entry.id) {
-      lastAutoMapEntryIdRef.current = entry.id;
-      setMapPanelOpen(Boolean(entry.map_asset_id));
+    if (lastAutoSideEntryIdRef.current !== entry.id) {
+      lastAutoSideEntryIdRef.current = entry.id;
+      const hasMapContext = Boolean(entry.map_asset_id || ctx.applicable_map);
+      if (hasMapContext) {
+        setSideTab('map');
+        setSidePanelOpen(true);
+      } else {
+        setSidePanelOpen(false);
+      }
     }
     if (entry.map_asset_id) {
       const pins = await api.listEntryPins(entry.id);
@@ -278,7 +277,6 @@ export default function App() {
       const next = parseLocationParams();
       isPoppingHistoryRef.current = true;
       if (next.world) setActiveWorldId(next.world);
-      setViewMode(next.view);
       setSection(next.section);
       setSettingsTab(next.settingsTab);
       setSelectedEntryId(next.entry || null);
@@ -293,7 +291,7 @@ export default function App() {
     if (!activeWorldId) return;
     const url = new URL(window.location.href);
     url.searchParams.set('world', activeWorldId);
-    url.searchParams.set('view', viewMode);
+    url.searchParams.delete('view');
     url.searchParams.set('section', section);
     if (section === 'settings') {
       url.searchParams.set('tab', settingsTab);
@@ -334,7 +332,7 @@ export default function App() {
     if (nextHref !== window.location.href) {
       window.history.pushState(null, '', nextHref);
     }
-  }, [activeWorldId, viewMode, section, settingsTab, selectedEntryId, selectedJournalId]);
+  }, [activeWorldId, section, settingsTab, selectedEntryId, selectedJournalId]);
 
   const activeWorldName = worlds.find((w) => w.id === activeWorldId)?.name || 'Atlas Wiki';
 
@@ -445,7 +443,8 @@ export default function App() {
     try {
       const updated = await api.attachEntryMap(activeEntry.id, file);
       setActiveEntry(updated);
-      setMapPanelOpen(true);
+      setSideTab('map');
+      setSidePanelOpen(true);
       await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Map upload failed');
@@ -457,7 +456,6 @@ export default function App() {
   const handleDetachMap = async () => {
     if (!activeEntry || !confirm('Remove the attached map image from this entry?')) return;
     await api.detachEntryMap(activeEntry.id);
-    setMapPanelOpen(false);
     await Promise.all([loadTree(activeWorldId), loadActiveEntry(activeEntry.id)]);
   };
 
@@ -508,18 +506,28 @@ export default function App() {
   };
 
   const handleGoHome = () => {
-    setViewMode('global');
     setSection('wiki');
     const rootEntry = entries.find((e) => !e.parent_id) || entries[0] || null;
     setSelectedEntryId(rootEntry?.id || null);
   };
 
-  const startGlobalMapResize = (ev: React.MouseEvent) => {
+  const activeSidePct = sideTab === 'map' ? mapPanelPct : relatedPanelPct;
+
+  const toggleSidePanelTab = (tab: SidePanelTab) => {
+    if (sidePanelOpen && sideTab === tab) {
+      setSidePanelOpen(false);
+    } else {
+      setSideTab(tab);
+      setSidePanelOpen(true);
+    }
+  };
+
+  const startSidePanelResize = (ev: React.MouseEvent) => {
     ev.preventDefault();
     const stage = globalStageRef.current;
     if (!stage) return;
 
-    setDraggingGlobalMap(true);
+    setDraggingSidePanel(true);
     document.body.style.cursor = 'col-resize';
     document.body.style.userSelect = 'none';
 
@@ -527,12 +535,16 @@ export default function App() {
       const rect = stage.getBoundingClientRect();
       if (rect.width <= 0) return;
       const rightPx = rect.right - moveEv.clientX;
-      const pct = Math.max(24, Math.min(68, (rightPx / rect.width) * 100));
-      setGlobalMapPct(pct);
+      const pct = Math.max(22, Math.min(72, (rightPx / rect.width) * 100));
+      if (sideTab === 'map') {
+        setMapPanelPct(pct);
+      } else {
+        setRelatedPanelPct(pct);
+      }
     };
 
     const onUp = () => {
-      setDraggingGlobalMap(false);
+      setDraggingSidePanel(false);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
@@ -546,7 +558,8 @@ export default function App() {
   // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab
   useEffect(() => {
     if (section === 'maps') {
-      setMapPanelOpen(true);
+      setSideTab('map');
+      setSidePanelOpen(true);
     }
   }, [section]);
 
@@ -554,7 +567,7 @@ export default function App() {
   useEffect(() => {
     const onSaveKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if (viewMode === 'global' && (section === 'wiki' || section === 'maps') && activeEntry && dirtyEntry && !savingEntry) {
+        if ((section === 'wiki' || section === 'maps') && activeEntry && dirtyEntry && !savingEntry) {
           e.preventDefault();
           void handleSaveEntry();
         }
@@ -562,10 +575,9 @@ export default function App() {
     };
     window.addEventListener('keydown', onSaveKey);
     return () => window.removeEventListener('keydown', onSaveKey);
-  }, [viewMode, section, activeEntry, dirtyEntry, savingEntry]);
+  }, [section, activeEntry, dirtyEntry, savingEntry]);
 
   const openJournal = (journalId: string) => {
-    setViewMode('global');
     setSection('journals');
     setSelectedJournalId(journalId);
   };
@@ -668,32 +680,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Prominent 2 First-Class Views Switcher (hidden on journals & settings) */}
-        <div className="topbar-center">
-          {section !== 'journals' && section !== 'settings' && (
-            <div className="view-toggle" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'global'}
-                className={viewMode === 'global' ? 'active' : ''}
-                onClick={() => setViewMode('global')}
-              >
-                <LayoutPanelLeft size={14} /> Global View
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'current'}
-                className={viewMode === 'current' ? 'active' : ''}
-                onClick={() => setViewMode('current')}
-              >
-                <SplitSquareHorizontal size={14} /> Current View
-              </button>
-            </div>
-          )}
-        </div>
-
         <div className="topbar-right">
           <button
             type="button"
@@ -708,47 +694,28 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="main-body">
-        {viewMode === 'current' && section !== 'journals' && section !== 'settings' ? (
-          <CurrentView
-            worldId={activeWorldId}
-            worldName={activeWorldName}
-            entry={activeEntry}
-            context={entryContext}
-            entries={entries}
-            onNavigateEntry={navigateToEntry}
-            onOpenJournal={openJournal}
-            onQuickSaveContent={async (md) => {
-              if (!activeEntry) return;
-              const updated = await api.updateEntry(activeEntry.id, { content_md: md });
-              setActiveEntry(updated);
-              await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
-            }}
-            onReloadContext={() => void loadActiveEntry(selectedEntryId)}
-          />
-        ) : (
-          <>
-            <WikiTreeSidebar
-              entries={entries}
-              journals={journals}
-              section={section}
-              selectedEntryId={selectedEntryId}
-              selectedJournalId={selectedJournalId}
-              settingsTab={settingsTab}
-              themeMode={appSettings.appearance.theme_mode}
-              authDisabled={auth.auth_disabled}
-              profile={appSettings.profile}
-              onSelectSection={setSection}
-              onSelectEntry={(id) => setSelectedEntryId(id)}
-              onSelectJournal={(id) => {
-                setSection('journals');
-                setSelectedJournalId(id);
-              }}
-              onCreateEntry={handleCreateEntry}
-              onSelectSettingsTab={setSettingsTab}
-              onGoHome={handleGoHome}
-              onToggleTheme={handleToggleTheme}
-              onLogout={handleLogout}
-            />
+        <WikiTreeSidebar
+          entries={entries}
+          journals={journals}
+          section={section}
+          selectedEntryId={selectedEntryId}
+          selectedJournalId={selectedJournalId}
+          settingsTab={settingsTab}
+          themeMode={appSettings.appearance.theme_mode}
+          authDisabled={auth.auth_disabled}
+          profile={appSettings.profile}
+          onSelectSection={setSection}
+          onSelectEntry={(id) => setSelectedEntryId(id)}
+          onSelectJournal={(id) => {
+            setSection('journals');
+            setSelectedJournalId(id);
+          }}
+          onCreateEntry={handleCreateEntry}
+          onSelectSettingsTab={setSettingsTab}
+          onGoHome={handleGoHome}
+          onToggleTheme={handleToggleTheme}
+          onLogout={handleLogout}
+        />
 
             {section === 'journals' ? (
               activeWorldId ? (
@@ -794,7 +761,6 @@ export default function App() {
                           setEntryPins([]);
                         }
                         setSection('wiki');
-                        setViewMode('global');
                       }}
                       onWorldImported={async () => {
                         await loadWorlds();
@@ -804,7 +770,6 @@ export default function App() {
                         setSelectedEntryId(null);
                         setSelectedJournalId(null);
                         setSection('wiki');
-                        setViewMode('global');
                       }}
                       onPreviewAppearance={handlePreviewAppearance}
                       onSettingsSaved={setAppSettings}
@@ -883,15 +848,33 @@ export default function App() {
 
                         <button
                           type="button"
-                          className={`btn btn-sm ${mapPanelOpen ? 'btn-active-accent' : ''}`}
-                          onClick={() => setMapPanelOpen((open) => !open)}
-                          title={mapPanelOpen ? 'Collapse Map Panel' : 'Open Map Panel'}
+                          className={`btn btn-sm ${sidePanelOpen && sideTab === 'map' ? 'btn-active-accent' : ''}`}
+                          onClick={() => toggleSidePanelTab('map')}
+                          title={sidePanelOpen && sideTab === 'map' ? 'Collapse Map Panel' : 'Open Map Panel'}
                         >
-                          {mapPanelOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
                           <MapIcon size={13} />
                           Map
                           {activeEntry.map_asset && entryPins.length > 0 && (
                             <span style={{ fontSize: 11, opacity: 0.8 }}>({entryPins.length})</span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${sidePanelOpen && sideTab === 'related' ? 'btn-active-accent' : ''}`}
+                          onClick={() => toggleSidePanelTab('related')}
+                          title={sidePanelOpen && sideTab === 'related' ? 'Collapse Related Web' : 'Open Related Web'}
+                        >
+                          <Network size={13} />
+                          Related
+                          {entryContext && (
+                            <span style={{ fontSize: 11, opacity: 0.8 }}>
+                              ({entryContext.ancestors.length +
+                                entryContext.children.length +
+                                entryContext.outgoing_links.length +
+                                entryContext.backlinks.length +
+                                entryContext.journal_mentions.length})
+                            </span>
                           )}
                         </button>
                       </div>
@@ -1065,108 +1048,47 @@ export default function App() {
                 onChange={handleUploadMap}
               />
 
-              {/* Collapsible & Draggable Right-Hand Map Panel in Global View */}
-              {mapPanelOpen && activeEntry && (section === 'wiki' || section === 'maps') && (
+              {/* Collapsible & Draggable Right-Hand Panel: Map | Related Web */}
+              {sidePanelOpen && activeEntry && (section === 'wiki' || section === 'maps') && (
                 <>
                   <div
                     role="separator"
                     aria-orientation="vertical"
-                    aria-label="Resize editor and map panel"
-                    className={`split-resizer ${draggingGlobalMap ? 'dragging' : ''}`}
-                    onMouseDown={startGlobalMapResize}
-                    onDoubleClick={() => setGlobalMapPct(44)}
+                    aria-label="Resize editor and side panel"
+                    className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
+                    onMouseDown={startSidePanelResize}
+                    onDoubleClick={() => {
+                      if (sideTab === 'map') {
+                        setMapPanelPct(50);
+                      } else {
+                        setRelatedPanelPct(34);
+                      }
+                    }}
                     title="Drag to resize • Double-click to reset"
                   />
-                  <aside className="global-map-panel" style={{ flexBasis: `${globalMapPct}%` }}>
-                    {activeEntry.map_asset ? (
-                      <div className="global-map-panel-body">
-                        <MapCanvas
-                          worldId={activeWorldId}
-                          mapEntryId={activeEntry.id}
-                          mapTitle={`${activeEntry.title} — Map`}
-                          asset={activeEntry.map_asset}
-                          pins={entryPins}
-                          entries={entries}
-                          editable={true}
-                          fullHeight={true}
-                          headerActions={
-                            <>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={uploadingMap}
-                                onClick={() => mapUploadInputRef.current?.click()}
-                                title="Replace map image (pin positions stay intact)"
-                              >
-                                <Upload size={12} /> Replace
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm"
-                                onClick={handleDetachMap}
-                                title="Remove map from this entry"
-                              >
-                                Remove
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-icon btn-ghost"
-                                onClick={() => setMapPanelOpen(false)}
-                                title="Collapse Map Panel"
-                                aria-label="Collapse Map Panel"
-                              >
-                                <PanelRightClose size={15} />
-                              </button>
-                            </>
-                          }
-                          onPinsChanged={() => void loadActiveEntry(activeEntry.id)}
-                          onEntryCreated={() => void loadTree(activeWorldId)}
-                          onNavigateEntry={navigateToEntry}
-                        />
-                      </div>
-                    ) : (
-                      <>
-                        <div className="global-map-panel-bar">
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
-                            <MapIcon size={14} style={{ color: 'var(--accent)' }} />
-                            {activeEntry.title} — Map
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-ghost"
-                            onClick={() => setMapPanelOpen(false)}
-                            title="Collapse Map Panel"
-                            aria-label="Collapse Map Panel"
-                          >
-                            <PanelRightClose size={15} />
-                          </button>
-                        </div>
-                        <div className="global-map-panel-body">
-                          <div className="global-map-empty">
-                            <MapIcon size={28} style={{ color: 'var(--text-muted)', opacity: 0.6 }} />
-                            <strong style={{ fontSize: 14 }}>No map attached yet</strong>
-                            <p className="muted" style={{ margin: 0, textAlign: 'center', maxWidth: 280 }}>
-                              Upload PNG, JPG, WebP, or SVG to turn this entry into an interactive atlas layer.
-                            </p>
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={uploadingMap}
-                              onClick={() => mapUploadInputRef.current?.click()}
-                            >
-                              <Upload size={13} /> {uploadingMap ? 'Uploading...' : 'Upload Map'}
-                            </button>
-                          </div>
-                        </div>
-                      </>
-                    )}
+                  <aside className="global-map-panel" style={{ flexBasis: `${activeSidePct}%` }}>
+                    <EntrySidePanel
+                      worldId={activeWorldId}
+                      entry={activeEntry}
+                      context={entryContext}
+                      entries={entries}
+                      entryPins={entryPins}
+                      activeTab={sideTab}
+                      uploadingMap={uploadingMap}
+                      onChangeTab={setSideTab}
+                      onClose={() => setSidePanelOpen(false)}
+                      onRequestUploadMap={() => mapUploadInputRef.current?.click()}
+                      onDetachMap={handleDetachMap}
+                      onPinsChanged={() => void loadActiveEntry(activeEntry.id)}
+                      onEntryCreated={() => void loadTree(activeWorldId)}
+                      onNavigateEntry={navigateToEntry}
+                      onOpenJournal={openJournal}
+                    />
                   </aside>
                 </>
               )}
             </div>
             )}
-          </>
-        )}
       </div>
 
       {/* Create World Modal */}
@@ -1224,6 +1146,7 @@ export default function App() {
         <QuickSearchModal
           worldId={activeWorldId}
           entries={entries}
+          propertyKeys={propertyKeys}
           onClose={() => setSearchOpen(false)}
           onSelectEntry={navigateToEntry}
           onSelectJournal={openJournal}

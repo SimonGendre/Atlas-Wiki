@@ -382,7 +382,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
                 </button>
               </div>
 
-              <div className="current-right-body">
+              <div className="side-panel-body">
                 <div className="related-panel">
                   <div className="accordion-card">
                     <div className="accordion-trigger" style={{ cursor: 'default' }}>

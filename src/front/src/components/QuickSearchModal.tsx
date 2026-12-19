@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Calendar, FileText, Search, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Calendar, FileText, Search, Tag, X } from 'lucide-react';
 import type { EntrySummary, SearchResult } from '../types';
 import { api } from '../api';
 
 interface QuickSearchModalProps {
   worldId: string;
   entries: EntrySummary[];
+  propertyKeys?: string[];
   onClose: () => void;
   onSelectEntry: (entryId: string) => void;
   onSelectJournal: (journalId: string) => void;
@@ -14,6 +15,7 @@ interface QuickSearchModalProps {
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   worldId,
   entries,
+  propertyKeys = [],
   onClose,
   onSelectEntry,
   onSelectJournal,
@@ -21,6 +23,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -50,6 +53,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     return () => window.clearTimeout(timer);
   }, [worldId, query]);
 
+  const insertPropertyFilter = (key: string) => {
+    setQuery((prev) => {
+      const trimmed = prev.trim();
+      return trimmed ? `${trimmed} ${key}:` : `${key}:`;
+    });
+    inputRef.current?.focus();
+  };
+
   const showQuickList = query.trim() === '';
 
   return (
@@ -66,10 +77,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         >
           <Search size={16} style={{ color: 'var(--text-muted)' }} />
           <input
+            ref={inputRef}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search entries & journals (FTS5) or jump quickly..."
+            placeholder="Search entries, journals, or properties (e.g. region:Highspire)..."
             style={{
               flex: 1,
               border: 'none',
@@ -82,6 +94,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             <X size={15} />
           </button>
         </div>
+
+        {propertyKeys.length > 0 && (
+          <div className="search-prop-bar">
+            <span className="muted" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Tag size={11} /> Property:
+            </span>
+            {propertyKeys.slice(0, 10).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className="search-prop-chip"
+                onClick={() => insertPropertyFilter(key)}
+                title={`Filter by ${key}:value`}
+              >
+                {key}:
+              </button>
+            ))}
+          </div>
+        )}
 
         <div style={{ maxHeight: 380, overflowY: 'auto', padding: 8 }}>
           {showQuickList ? (

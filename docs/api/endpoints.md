@@ -67,7 +67,7 @@ All API routes are served under `/api/v1`. Unless noted otherwise, endpoints req
 
 | Method | Endpoint | Auth | Purpose |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/worlds/{id}/search` | Yes | SQLite FTS5 prefix search across entries and journals (`?q=...`, ranked by BM25 with snippets) |
+| `GET` | `/api/v1/worlds/{id}/search` | Yes | SQLite FTS5 prefix search + entry property search (`?q=...`, supports `key:value` and free-text property matching) |
 | `GET` | `/api/v1/worlds/{id}/export.zip` | Yes | Stream a full world backup ZIP (`wiki/` Markdown tree, `journals/`, `assets/`, `maps.json`) |
 
 ### Settings, Security & Database Backups

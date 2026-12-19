@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -301,6 +302,41 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// ClientIP extracts the real client IP address, honoring X-Forwarded-For and X-Real-IP
+// headers when running behind a reverse proxy, falling back to r.RemoteAddr.
+func ClientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			candidate := cleanClientAddr(part)
+			if candidate != "" {
+				return candidate
+			}
+		}
+	}
+	if xri := cleanClientAddr(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	if addr := cleanClientAddr(r.RemoteAddr); addr != "" {
+		return addr
+	}
+	return r.RemoteAddr
+}
+
+func cleanClientAddr(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil && host != "" {
+		s = host
+	}
+	s = strings.Trim(s, "[]")
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	return ""
+}
+
 func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
@@ -309,9 +345,10 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
 		return
 	}
+	clientIP := ClientIP(r)
 	if !m.VerifyPassword(body.Password) {
 		if m.log != nil {
-			m.log.Warn("auth.login", "Failed login attempt", "remote", r.RemoteAddr)
+			m.log.Warn("auth.login", "Failed login attempt", "remote", clientIP)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -322,7 +359,7 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	m.issueSessionCookie(w)
 
 	if m.log != nil {
-		m.log.Info("auth.login", "User logged in", "remote", r.RemoteAddr)
+		m.log.Info("auth.login", "User logged in", "remote", clientIP)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -343,7 +380,7 @@ func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	if m.log != nil {
-		m.log.Info("auth.logout", "User logged out", "remote", r.RemoteAddr)
+		m.log.Info("auth.logout", "User logged out", "remote", ClientIP(r))
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})

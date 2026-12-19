@@ -10,12 +10,72 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"worldbuilding-app/api/internal/models"
 )
 
-var ftsSafeTokenRe = regexp.MustCompile(`[a-zA-Z0-9_]+`)
+var (
+	ftsSafeTokenRe = regexp.MustCompile(`[a-zA-Z0-9_]+`)
+	propFilterRe   = regexp.MustCompile(`([a-zA-Z0-9_-]+):(?:"([^"]*)"|'([^']*)'|([^\s]*))`)
+)
+
+type propertyFilter struct {
+	key   string
+	value string
+}
+
+func parseSearchQuery(raw string) ([]propertyFilter, string) {
+	filters := make([]propertyFilter, 0)
+	remaining := propFilterRe.ReplaceAllStringFunc(raw, func(match string) string {
+		sub := propFilterRe.FindStringSubmatch(match)
+		if len(sub) < 5 {
+			return match
+		}
+		key := models.NormalizePropertyKey(sub[1])
+		val := sub[2]
+		if val == "" {
+			val = sub[3]
+		}
+		if val == "" {
+			val = sub[4]
+		}
+		if key != "" {
+			filters = append(filters, propertyFilter{
+				key:   key,
+				value: strings.ToLower(strings.TrimSpace(val)),
+			})
+		}
+		return " "
+	})
+	return filters, strings.TrimSpace(remaining)
+}
+
+func formatPropertiesSnippet(props map[string]string, highlightKeys map[string]bool) string {
+	if len(props) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	parts := make([]string, 0, len(keys))
+	// Put highlighted/matched keys first
+	for _, k := range keys {
+		if highlightKeys[k] {
+			parts = append(parts, fmt.Sprintf("%s: %s", k, props[k]))
+		}
+	}
+	for _, k := range keys {
+		if !highlightKeys[k] && len(parts) < 4 {
+			parts = append(parts, fmt.Sprintf("%s: %s", k, props[k]))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
 
 func (s *Server) searchWorld(w http.ResponseWriter, r *http.Request) {
 	worldID := r.PathValue("id")
@@ -25,45 +85,188 @@ func (s *Server) searchWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokens := ftsSafeTokenRe.FindAllString(rawQ, -1)
+	propFilters, freeText := parseSearchQuery(rawQ)
+	tokens := ftsSafeTokenRe.FindAllString(freeText, -1)
+
+	// Run FTS5 query whenever free-text tokens exist
+	ftsResults := make([]models.SearchResult, 0)
+	ftsEntrySnippets := make(map[string]string)
+	if len(tokens) > 0 {
+		parts := make([]string, len(tokens))
+		for i, t := range tokens {
+			parts[i] = t + "*"
+		}
+		ftsQuery := strings.Join(parts, " ")
+
+		rows, err := s.DB.Query(`
+			SELECT
+				search_index.doc_type,
+				search_index.doc_id,
+				search_index.title,
+				COALESCE(e.kind, 'journal') AS kind,
+				snippet(search_index, 4, '[', ']', '...', 18) AS snip
+			FROM search_index
+			LEFT JOIN entries e ON search_index.doc_type = 'entry' AND e.id = search_index.doc_id
+			WHERE search_index.world_id = ? AND search_index MATCH ?
+			ORDER BY bm25(search_index)
+			LIMIT 30
+		`, worldID, ftsQuery)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var item models.SearchResult
+			if err := rows.Scan(&item.DocType, &item.DocID, &item.Title, &item.Kind, &item.Snippet); err != nil {
+				continue
+			}
+			ftsResults = append(ftsResults, item)
+			if item.DocType == "entry" {
+				ftsEntrySnippets[item.DocID] = item.Snippet
+			}
+		}
+	}
+
+	// Structured property filter mode (e.g. "region:Highspire" or "faction:'Salt Archive' lantern")
+	if len(propFilters) > 0 {
+		rows, err := s.DB.Query(`
+			SELECT id, title, kind, properties
+			FROM entries
+			WHERE world_id = ? AND properties IS NOT NULL AND properties != '' AND properties != '{}'
+			ORDER BY title COLLATE NOCASE ASC
+		`, worldID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer rows.Close()
+
+		matchedKeys := make(map[string]bool, len(propFilters))
+		for _, f := range propFilters {
+			matchedKeys[f.key] = true
+		}
+
+		results := make([]models.SearchResult, 0)
+		for rows.Next() {
+			var id, title, kind, rawProps string
+			if err := rows.Scan(&id, &title, &kind, &rawProps); err != nil {
+				continue
+			}
+			if len(tokens) > 0 {
+				if _, ok := ftsEntrySnippets[id]; !ok {
+					continue
+				}
+			}
+			props := models.ParseProperties(rawProps)
+			okAll := true
+			for _, f := range propFilters {
+				val, exists := props[f.key]
+				if !exists {
+					okAll = false
+					break
+				}
+				if f.value != "" && !strings.Contains(strings.ToLower(val), f.value) {
+					okAll = false
+					break
+				}
+			}
+			if !okAll {
+				continue
+			}
+			snip := formatPropertiesSnippet(props, matchedKeys)
+			if ftsSnip := ftsEntrySnippets[id]; ftsSnip != "" {
+				snip = snip + " — " + ftsSnip
+			}
+			results = append(results, models.SearchResult{
+				DocType: "entry",
+				DocID:   id,
+				Title:   title,
+				Kind:    kind,
+				Snippet: snip,
+			})
+			if len(results) >= 30 {
+				break
+			}
+		}
+		writeJSON(w, http.StatusOK, results)
+		return
+	}
+
+	// Free-text mode: combine FTS5 results with any entries whose properties match the tokens
 	if len(tokens) == 0 {
 		writeJSON(w, http.StatusOK, []models.SearchResult{})
 		return
 	}
-	parts := make([]string, len(tokens))
+
+	seenEntries := make(map[string]bool, len(ftsEntrySnippets))
+	for id := range ftsEntrySnippets {
+		seenEntries[id] = true
+	}
+
+	lowerTokens := make([]string, len(tokens))
 	for i, t := range tokens {
-		parts[i] = t + "*"
+		lowerTokens[i] = strings.ToLower(t)
 	}
-	ftsQuery := strings.Join(parts, " ")
 
-	rows, err := s.DB.Query(`
-		SELECT
-			search_index.doc_type,
-			search_index.doc_id,
-			search_index.title,
-			COALESCE(e.kind, 'journal') AS kind,
-			snippet(search_index, 4, '[', ']', '...', 18) AS snip
-		FROM search_index
-		LEFT JOIN entries e ON search_index.doc_type = 'entry' AND e.id = search_index.doc_id
-		WHERE search_index.world_id = ? AND search_index MATCH ?
-		ORDER BY bm25(search_index)
-		LIMIT 30
-	`, worldID, ftsQuery)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	defer rows.Close()
-
-	results := make([]models.SearchResult, 0)
-	for rows.Next() {
-		var item models.SearchResult
-		if err := rows.Scan(&item.DocType, &item.DocID, &item.Title, &item.Kind, &item.Snippet); err != nil {
-			continue
+	pRows, err := s.DB.Query(`
+		SELECT id, title, kind, properties
+		FROM entries
+		WHERE world_id = ? AND properties IS NOT NULL AND properties != '' AND properties != '{}'
+		ORDER BY title COLLATE NOCASE ASC
+	`, worldID)
+	if err == nil {
+		defer pRows.Close()
+		for pRows.Next() {
+			var id, title, kind, rawProps string
+			if err := pRows.Scan(&id, &title, &kind, &rawProps); err != nil {
+				continue
+			}
+			if seenEntries[id] {
+				continue
+			}
+			props := models.ParseProperties(rawProps)
+			if len(props) == 0 {
+				continue
+			}
+			var combined strings.Builder
+			matchedKeys := make(map[string]bool)
+			for k, v := range props {
+				pairLower := strings.ToLower(k + " " + v)
+				combined.WriteString(pairLower)
+				combined.WriteByte(' ')
+				for _, tok := range lowerTokens {
+					if strings.Contains(pairLower, tok) {
+						matchedKeys[k] = true
+					}
+				}
+			}
+			haystack := combined.String()
+			allMatch := true
+			for _, tok := range lowerTokens {
+				if !strings.Contains(haystack, tok) {
+					allMatch = false
+					break
+				}
+			}
+			if !allMatch {
+				continue
+			}
+			ftsResults = append(ftsResults, models.SearchResult{
+				DocType: "entry",
+				DocID:   id,
+				Title:   title,
+				Kind:    kind,
+				Snippet: formatPropertiesSnippet(props, matchedKeys),
+			})
+			if len(ftsResults) >= 30 {
+				break
+			}
 		}
-		results = append(results, item)
 	}
-	writeJSON(w, http.StatusOK, results)
+
+	writeJSON(w, http.StatusOK, ftsResults)
 }
 
 var exportLinkRe = regexp.MustCompile(`\[\[entry:([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]\]`)
