@@ -7,19 +7,18 @@ import {
   FileDown,
   Globe2,
   LayoutPanelLeft,
-  LogOut,
   Map as MapIcon,
-  Moon,
   Plus,
   Save,
   Search,
   SplitSquareHorizontal,
-  Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type {
+  AppSettings,
+  AppearanceSettings,
   AuthState,
   Entry,
   EntryContext,
@@ -27,23 +26,36 @@ import type {
   EntrySummary,
   MapPin,
   SectionMode,
+  SettingsTab,
   ViewMode,
   Visibility,
   World,
 } from './types';
 import { api } from './api';
+import {
+  applyAppearanceToDocument,
+  cacheAppearance,
+  DEFAULT_PROFILE,
+  loadCachedAppearance,
+} from './theme';
 import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { WikiEditor } from './components/WikiEditor';
 import { MapCanvas } from './components/MapCanvas';
 import { CurrentView } from './components/CurrentView';
 import { JournalView } from './components/JournalView';
 import { QuickSearchModal } from './components/QuickSearchModal';
+import { SettingsView } from './components/SettingsView';
 
 export default function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('atlas_theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
+  const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
+    profile: DEFAULT_PROFILE,
+    appearance: loadCachedAppearance(),
+    security: {
+      auth_disabled: false,
+      password_source: 'none',
+      session_ttl_days: 7,
+    },
+  }));
 
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [password, setPassword] = useState('');
@@ -54,18 +66,26 @@ export default function App() {
     const sp = new URLSearchParams(window.location.search);
     const viewParam = sp.get('view');
     const secParam = sp.get('section');
+    const tabParam = sp.get('tab');
     const journalParam = sp.get('journal') || undefined;
+    const settingsTab: SettingsTab =
+      tabParam === 'backups' || tabParam === 'security' || tabParam === 'profile'
+        ? tabParam
+        : 'appearance';
     return {
       world: sp.get('world') || undefined,
       entry: sp.get('entry') || undefined,
       journal: journalParam,
+      settingsTab,
       view: (viewParam === 'current' ? 'current' : 'global') as ViewMode,
       section: (
-        secParam === 'journals' || journalParam
-          ? 'journals'
-          : secParam === 'maps'
-            ? 'maps'
-            : 'wiki'
+        secParam === 'settings'
+          ? 'settings'
+          : secParam === 'journals' || journalParam
+            ? 'journals'
+            : secParam === 'maps'
+              ? 'maps'
+              : 'wiki'
       ) as SectionMode,
     };
   };
@@ -82,6 +102,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => initialParamsRef.current.view);
   const [section, setSection] = useState<SectionMode>(() => initialParamsRef.current.section);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => initialParamsRef.current.settingsTab);
   const [entries, setEntries] = useState<EntrySummary[]>([]);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(
     () => initialParamsRef.current.entry || null
@@ -106,9 +127,9 @@ export default function App() {
   const mapUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('atlas_theme', theme);
-  }, [theme]);
+    applyAppearanceToDocument(appSettings.appearance);
+    cacheAppearance(appSettings.appearance);
+  }, [appSettings.appearance]);
 
   // Global Cmd/Ctrl+K shortcut
   useEffect(() => {
@@ -148,11 +169,21 @@ export default function App() {
     }
   }, []);
 
+  const loadSettings = useCallback(async () => {
+    try {
+      const loaded = await api.getSettings();
+      setAppSettings(loaded);
+    } catch {
+      // keep cached appearance & defaults if settings fetch fails
+    }
+  }, []);
+
   useEffect(() => {
     if (auth?.authenticated) {
       void loadWorlds();
+      void loadSettings();
     }
-  }, [auth?.authenticated, loadWorlds]);
+  }, [auth?.authenticated, loadWorlds, loadSettings]);
 
   const loadTree = useCallback(async (worldId: string) => {
     if (!worldId) return;
@@ -216,6 +247,7 @@ export default function App() {
       if (next.world) setActiveWorldId(next.world);
       setViewMode(next.view);
       setSection(next.section);
+      setSettingsTab(next.settingsTab);
       setSelectedEntryId(next.entry || null);
       setSelectedJournalId(next.journal || null);
     };
@@ -230,6 +262,12 @@ export default function App() {
     url.searchParams.set('world', activeWorldId);
     url.searchParams.set('view', viewMode);
     url.searchParams.set('section', section);
+    if (section === 'settings') {
+      url.searchParams.set('tab', settingsTab);
+      url.searchParams.delete('journal');
+    } else {
+      url.searchParams.delete('tab');
+    }
     if (section === 'journals') {
       if (selectedJournalId) {
         url.searchParams.set('journal', selectedJournalId);
@@ -263,7 +301,7 @@ export default function App() {
     if (nextHref !== window.location.href) {
       window.history.pushState(null, '', nextHref);
     }
-  }, [activeWorldId, viewMode, section, selectedEntryId, selectedJournalId]);
+  }, [activeWorldId, viewMode, section, settingsTab, selectedEntryId, selectedJournalId]);
 
   const activeWorldName = worlds.find((w) => w.id === activeWorldId)?.name || 'Atlas Wiki';
 
@@ -282,6 +320,24 @@ export default function App() {
   const handleLogout = async () => {
     await api.logout();
     setAuth({ authenticated: false, auth_disabled: false });
+  };
+
+  const handleToggleTheme = () => {
+    const nextMode = appSettings.appearance.theme_mode === 'light' ? 'dark' : 'light';
+    setAppSettings((prev) => ({
+      ...prev,
+      appearance: { ...prev.appearance, theme_mode: nextMode },
+    }));
+    void api
+      .updateSettings({ appearance: { theme_mode: nextMode } })
+      .then((updated) => setAppSettings(updated))
+      .catch(() => {
+        // local cache still keeps the toggled theme
+      });
+  };
+
+  const handlePreviewAppearance = (nextAppearance: AppearanceSettings) => {
+    setAppSettings((prev) => ({ ...prev, appearance: nextAppearance }));
   };
 
   const handleCreateWorld = async (e: React.FormEvent) => {
@@ -373,7 +429,9 @@ export default function App() {
   const handleAddProperty = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeEntry) return;
-    const key = (selectedPropKey === '__custom__' ? customPropKey : selectedPropKey).trim();
+    const key = (selectedPropKey === '__custom__' ? customPropKey : selectedPropKey)
+      .trim()
+      .toLowerCase();
     if (!key) return;
     if (activeWorldId && !propertyKeys.includes(key)) {
       try {
@@ -382,11 +440,19 @@ export default function App() {
       } catch {
         // non-blocking: saving the entry also registers keys on the server
       }
-      setSelectedPropKey(key);
     }
+    setSelectedPropKey(key);
+    const nextProps: Record<string, string> = {};
+    for (const [existingKey, existingVal] of Object.entries(activeEntry.properties || {})) {
+      const normalizedExisting = existingKey.trim().toLowerCase();
+      if (normalizedExisting && normalizedExisting !== key) {
+        nextProps[normalizedExisting] = existingVal;
+      }
+    }
+    nextProps[key] = propVal.trim();
     setActiveEntry({
       ...activeEntry,
-      properties: { ...activeEntry.properties, [key]: propVal.trim() },
+      properties: nextProps,
     });
     setCustomPropKey('');
     setPropVal('');
@@ -549,21 +615,6 @@ export default function App() {
               <Archive size={13} /> Backup World
             </a>
           )}
-
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            title="Toggle Light / Dark Theme"
-          >
-            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-          </button>
-
-          {!auth.auth_disabled && (
-            <button type="button" className="btn btn-icon" onClick={handleLogout} title="Sign Out">
-              <LogOut size={15} />
-            </button>
-          )}
         </div>
       </header>
 
@@ -592,13 +643,30 @@ export default function App() {
               entries={entries}
               section={section}
               selectedEntryId={selectedEntryId}
+              settingsTab={settingsTab}
+              themeMode={appSettings.appearance.theme_mode}
+              authDisabled={auth.auth_disabled}
+              profile={appSettings.profile}
               onSelectSection={setSection}
               onSelectEntry={(id) => setSelectedEntryId(id)}
               onCreateEntry={handleCreateEntry}
+              onSelectSettingsTab={setSettingsTab}
+              onToggleTheme={handleToggleTheme}
+              onLogout={handleLogout}
             />
 
             <main className="workspace">
-              {section === 'journals' ? (
+              {section === 'settings' ? (
+                <SettingsView
+                  tab={settingsTab}
+                  settings={appSettings}
+                  worlds={worlds}
+                  onChangeTab={setSettingsTab}
+                  onPreviewAppearance={handlePreviewAppearance}
+                  onSettingsSaved={setAppSettings}
+                  onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}
+                />
+              ) : section === 'journals' ? (
                 activeWorldId ? (
                   <JournalView
                     worldId={activeWorldId}
@@ -721,7 +789,7 @@ export default function App() {
                       {selectedPropKey === '__custom__' && (
                         <input
                           className="meta-input"
-                          placeholder="New property name..."
+                          placeholder="New property name (lowercase)..."
                           value={customPropKey}
                           onChange={(e) => setCustomPropKey(e.target.value)}
                           autoFocus
@@ -739,20 +807,22 @@ export default function App() {
                     </form>
                     {Object.keys(activeEntry.properties || {}).length > 0 && (
                       <div className="props-grid">
-                        {Object.entries(activeEntry.properties).map(([k, v]) => (
-                          <span key={k} className="prop-chip">
-                            <strong>{k}:</strong> {v}
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
-                              style={{ padding: 0, border: 'none' }}
-                              onClick={() => handleRemoveProperty(k)}
-                              title="Remove property"
-                            >
-                              <X size={12} />
-                            </button>
-                          </span>
-                        ))}
+                        {Object.entries(activeEntry.properties)
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([k, v]) => (
+                            <span key={k} className="prop-chip">
+                              <strong>{k}:</strong> {v}
+                              <button
+                                type="button"
+                                className="btn btn-ghost"
+                                style={{ padding: 0, border: 'none' }}
+                                onClick={() => handleRemoveProperty(k)}
+                                title="Remove property"
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          ))}
                       </div>
                     )}
                   </div>

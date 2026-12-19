@@ -69,6 +69,19 @@ All API routes are served under `/api/v1`. Unless noted otherwise, endpoints req
 | `GET` | `/api/v1/worlds/{id}/search` | Yes | SQLite FTS5 prefix search across entries and journals (`?q=...`, ranked by BM25 with snippets) |
 | `GET` | `/api/v1/worlds/{id}/export.zip` | Yes | Stream a full world backup ZIP (`wiki/` Markdown tree, `journals/`, `assets/`, `maps.json`) |
 
+### Settings, Security & Database Backups
+
+| Method | Endpoint | Auth | Purpose |
+| :--- | :--- | :---: | :--- |
+| `GET` | `/api/v1/settings` | Yes | Fetch saved profile, appearance (theme preset, custom colors, fonts), and security status |
+| `PATCH` | `/api/v1/settings` | Yes | Update profile, appearance, or session duration (`security.session_ttl_days`) |
+| `POST` | `/api/v1/settings/password` | Yes | Verify current password and store a bcrypt-hashed admin password override in SQLite |
+| `POST` | `/api/v1/settings/revoke-sessions` | Yes | Rotate the server session epoch to invalidate active cookies (`{ "keep_current": true\|false }`) |
+| `GET` | `/api/v1/backups` | Yes | List SQLite `.db` snapshots in `/data/backups` along with live database size |
+| `POST` | `/api/v1/backups/snapshot` | Yes | Create an atomic WAL-safe manual SQLite snapshot (`VACUUM INTO`) in `/data/backups` |
+| `GET` | `/api/v1/backups/{name}/download` | Yes | Download a specific `.db` snapshot file from `/data/backups` |
+| `DELETE` | `/api/v1/backups/{name}` | Yes | Delete a specific `.db` snapshot file from `/data/backups` |
+
 ---
 
 ## How to Use Common Endpoints

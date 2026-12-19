@@ -1,13 +1,19 @@
 import type {
+  AppSettings,
+  AppearanceSettings,
   Asset,
   AuthState,
+  BackupListResponse,
+  BackupSnapshot,
   Entry,
   EntryContext,
   EntryKind,
   EntrySummary,
   Journal,
   MapPin,
+  ProfileSettings,
   SearchResult,
+  SecuritySettings,
   Visibility,
   World,
 } from './types';
@@ -177,4 +183,28 @@ export const api = {
     `/api/v1/entries/${encodeURIComponent(entryId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
   journalPdfUrl: (journalId: string) =>
     `/api/v1/journals/${encodeURIComponent(journalId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
+
+  // Settings & Backups
+  getSettings: () => request<AppSettings>('/api/v1/settings'),
+  updateSettings: (patch: {
+    profile?: Partial<ProfileSettings>;
+    appearance?: Partial<AppearanceSettings>;
+    security?: { session_ttl_days?: number };
+  }) => request<AppSettings>('/api/v1/settings', jsonInit('PATCH', patch)),
+  updatePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean; security: SecuritySettings }>(
+      '/api/v1/settings/password',
+      jsonInit('POST', { current_password, new_password })
+    ),
+  revokeAllSessions: (keep_current = true) =>
+    request<{ ok: boolean; keep_current: boolean }>(
+      '/api/v1/settings/revoke-sessions',
+      jsonInit('POST', { keep_current })
+    ),
+  listBackups: () => request<BackupListResponse>('/api/v1/backups'),
+  createBackupSnapshot: () =>
+    request<BackupSnapshot>('/api/v1/backups/snapshot', { method: 'POST' }),
+  deleteBackupSnapshot: (name: string) =>
+    request<{ deleted: boolean }>(`/api/v1/backups/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  backupDownloadUrl: (name: string) => `/api/v1/backups/${encodeURIComponent(name)}/download`,
 };

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -148,6 +149,49 @@ type SearchResult struct {
 	Snippet string `json:"snippet"`
 }
 
+func NormalizePropertyKey(key string) string {
+	return strings.ToLower(strings.TrimSpace(key))
+}
+
+func NormalizeProperties(props map[string]string) map[string]string {
+	out := make(map[string]string, len(props))
+	if len(props) == 0 {
+		return out
+	}
+
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	// Pass 1: apply keys that needed normalization (e.g. mixed-case or padded)
+	for _, k := range keys {
+		norm := NormalizePropertyKey(k)
+		if norm == "" || k == norm {
+			continue
+		}
+		val := strings.TrimSpace(props[k])
+		if existing, ok := out[norm]; !ok || (existing == "" && val != "") {
+			out[norm] = val
+		}
+	}
+
+	// Pass 2: already-normalized lowercase keys take precedence when non-empty
+	for _, k := range keys {
+		norm := NormalizePropertyKey(k)
+		if norm == "" || k != norm {
+			continue
+		}
+		val := strings.TrimSpace(props[k])
+		if existing, ok := out[norm]; !ok || val != "" || existing == "" {
+			out[norm] = val
+		}
+	}
+
+	return out
+}
+
 func ParseProperties(raw string) map[string]string {
 	out := make(map[string]string)
 	if strings.TrimSpace(raw) == "" {
@@ -157,17 +201,19 @@ func ParseProperties(raw string) map[string]string {
 	if err := json.Unmarshal([]byte(raw), &generic); err != nil {
 		return out
 	}
+	rawProps := make(map[string]string, len(generic))
 	for k, v := range generic {
-		out[k] = fmt.Sprintf("%v", v)
+		rawProps[k] = fmt.Sprintf("%v", v)
 	}
-	return out
+	return NormalizeProperties(rawProps)
 }
 
 func MarshalProperties(props map[string]string) string {
-	if props == nil {
+	normalized := NormalizeProperties(props)
+	if len(normalized) == 0 {
 		return "{}"
 	}
-	b, err := json.Marshal(props)
+	b, err := json.Marshal(normalized)
 	if err != nil {
 		return "{}"
 	}

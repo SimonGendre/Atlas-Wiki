@@ -82,7 +82,8 @@ func (s *Server) createEntry(w http.ResponseWriter, r *http.Request) {
 
 	id := models.NewID()
 	now := models.NowISO()
-	propsJSON := models.MarshalProperties(body.Properties)
+	normalizedProps := models.NormalizeProperties(body.Properties)
+	propsJSON := models.MarshalProperties(normalizedProps)
 
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -106,7 +107,7 @@ func (s *Server) createEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	registerEntryPropertyKeys(tx, worldID, body.Properties, now)
+	registerEntryPropertyKeys(tx, worldID, normalizedProps, now)
 	if err := tx.Commit(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -169,7 +170,7 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 		current.ContentMD = *body.ContentMD
 	}
 	if body.Properties != nil {
-		current.Properties = body.Properties
+		current.Properties = models.NormalizeProperties(body.Properties)
 	}
 	if body.Visibility != nil {
 		current.Visibility = sanitizeVisibility(*body.Visibility)

@@ -3,7 +3,6 @@ package handlers
 import (
 	"database/sql"
 	"net/http"
-	"strings"
 
 	"worldbuilding-app/api/internal/models"
 	"worldbuilding-app/db"
@@ -42,7 +41,7 @@ func (s *Server) createPropertyKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	key := strings.TrimSpace(body.Key)
+	key := models.NormalizePropertyKey(body.Key)
 	if key == "" {
 		writeError(w, http.StatusBadRequest, "key is required")
 		return
@@ -66,22 +65,26 @@ func (s *Server) createPropertyKey(w http.ResponseWriter, r *http.Request) {
 
 func seedWorldPropertyKeys(tx *sql.Tx, worldID, now string) {
 	for _, k := range db.DefaultPropertyKeys {
+		norm := models.NormalizePropertyKey(k)
+		if norm == "" {
+			continue
+		}
 		_, _ = tx.Exec(
 			`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-			worldID, k, now,
+			worldID, norm, now,
 		)
 	}
 }
 
 func registerEntryPropertyKeys(tx *sql.Tx, worldID string, props map[string]string, now string) {
 	for k := range props {
-		trimmed := strings.TrimSpace(k)
-		if trimmed == "" {
+		norm := models.NormalizePropertyKey(k)
+		if norm == "" {
 			continue
 		}
 		_, _ = tx.Exec(
 			`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-			worldID, trimmed, now,
+			worldID, norm, now,
 		)
 	}
 }

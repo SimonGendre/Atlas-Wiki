@@ -1,13 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   BookOpen,
   Calendar,
   ChevronDown,
   ChevronRight,
+  LogOut,
   Map as MapIcon,
+  Moon,
+  Palette,
   Plus,
+  Settings,
+  Shield,
+  Sun,
+  User,
 } from 'lucide-react';
-import type { EntryKind, EntrySummary, SectionMode } from '../types';
+import type {
+  EntryKind,
+  EntrySummary,
+  ProfileSettings,
+  SectionMode,
+  SettingsTab,
+  ThemeMode,
+} from '../types';
 
 const KINDS: Array<'all' | EntryKind> = ['all', 'lore', 'location', 'character', 'objective', 'other'];
 
@@ -15,18 +30,32 @@ interface WikiTreeSidebarProps {
   entries: EntrySummary[];
   section: SectionMode;
   selectedEntryId: string | null;
+  settingsTab: SettingsTab;
+  themeMode: ThemeMode;
+  authDisabled: boolean;
+  profile: ProfileSettings;
   onSelectSection: (section: SectionMode) => void;
   onSelectEntry: (entryId: string) => void;
   onCreateEntry: (parentId: string | null) => void;
+  onSelectSettingsTab: (tab: SettingsTab) => void;
+  onToggleTheme: () => void;
+  onLogout: () => void;
 }
 
 export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
   entries,
   section,
   selectedEntryId,
+  settingsTab,
+  themeMode,
+  authDisabled,
+  profile,
   onSelectSection,
   onSelectEntry,
   onCreateEntry,
+  onSelectSettingsTab,
+  onToggleTheme,
+  onLogout,
 }) => {
   const [kindFilter, setKindFilter] = useState<'all' | EntryKind>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -53,6 +82,18 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
     ev.stopPropagation();
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
   };
+
+  const openSettings = (tab?: SettingsTab) => {
+    if (tab) onSelectSettingsTab(tab);
+    onSelectSection('settings');
+  };
+
+  const initials = (profile.display_name || 'W')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'W';
 
   const renderTree = (parentKey: string, depth: number): React.ReactNode => {
     const list = childrenMap[parentKey] || [];
@@ -209,6 +250,89 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
           </div>
         </div>
       )}
+
+      {section === 'settings' && (
+        <div className="sidebar-scroll">
+          <div className="muted" style={{ padding: '6px 8px 10px', fontSize: 12 }}>
+            Settings
+          </div>
+          {(
+            [
+              { id: 'appearance', label: 'Appearance & Fonts', icon: Palette },
+              { id: 'backups', label: 'Backups & Exports', icon: Archive },
+              { id: 'security', label: 'Security', icon: Shield },
+              { id: 'profile', label: 'Profile', icon: User },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            return (
+              <div
+                key={item.id}
+                className={`tree-row ${settingsTab === item.id ? 'selected' : ''}`}
+                onClick={() => onSelectSettingsTab(item.id)}
+              >
+                <Icon size={14} />
+                <span className="tree-title">{item.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Quick Settings Menu pinned to bottom of sidebar */}
+      <div className="sidebar-footer" aria-label="Quick settings">
+        <button
+          type="button"
+          className={`sidebar-profile-btn ${section === 'settings' && settingsTab === 'profile' ? 'active' : ''}`}
+          onClick={() => openSettings('profile')}
+          title="Open profile & settings"
+        >
+          <span
+            className="sidebar-avatar"
+            style={{ backgroundColor: profile.avatar_color || 'var(--accent)' }}
+          >
+            {initials}
+          </span>
+          <span className="sidebar-profile-meta">
+            <span className="sidebar-profile-name">{profile.display_name || 'Worldbuilder'}</span>
+            {profile.role && <span className="sidebar-profile-role">{profile.role}</span>}
+          </span>
+        </button>
+
+        <div className="sidebar-quick-actions">
+          <button
+            type="button"
+            className={`btn btn-sm sidebar-quick-btn ${section === 'settings' ? 'active' : ''}`}
+            onClick={() => openSettings()}
+            title="Open Settings"
+          >
+            <Settings size={14} />
+            <span>Settings</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-sm sidebar-quick-btn"
+            onClick={onToggleTheme}
+            title={`Switch to ${themeMode === 'light' ? 'Dark' : 'Light'} Mode`}
+          >
+            {themeMode === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+            <span>{themeMode === 'light' ? 'Dark' : 'Light'}</span>
+          </button>
+
+          {!authDisabled && (
+            <button
+              type="button"
+              className="btn btn-icon btn-danger"
+              onClick={onLogout}
+              title="Sign Out"
+              aria-label="Sign Out"
+            >
+              <LogOut size={14} />
+            </button>
+          )}
+        </div>
+      </div>
     </aside>
   );
 };

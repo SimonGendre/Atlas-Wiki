@@ -225,7 +225,8 @@ func runMigrations(conn *sql.DB, dataDir string, existedBefore bool, emit LogFun
 	return nil
 }
 
-// backfillPropertyKeys ensures every world has the default property keys plus any keys already used in its entries.
+// backfillPropertyKeys ensures every world has the default property keys plus any keys already used in its entries,
+// and normalizes any legacy mixed-case entry property keys to lowercase.
 func backfillPropertyKeys(conn *sql.DB) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -244,43 +245,90 @@ func backfillPropertyKeys(conn *sql.DB) error {
 
 	for _, wid := range worldIDs {
 		for _, k := range DefaultPropertyKeys {
+			norm := strings.ToLower(strings.TrimSpace(k))
+			if norm == "" {
+				continue
+			}
 			_, _ = conn.Exec(
 				`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-				wid, k, now,
+				wid, norm, now,
 			)
 		}
 	}
 
-	eRows, err := conn.Query(`SELECT world_id, properties FROM entries WHERE properties IS NOT NULL AND properties != '' AND properties != '{}'`)
+	eRows, err := conn.Query(`SELECT id, world_id, properties FROM entries WHERE properties IS NOT NULL AND properties != '' AND properties != '{}'`)
 	if err != nil {
 		return err
 	}
-	type pair struct{ worldID, raw string }
-	pairs := make([]pair, 0)
+	type entryPropRow struct{ id, worldID, raw string }
+	rows := make([]entryPropRow, 0)
 	for eRows.Next() {
-		var p pair
-		if err := eRows.Scan(&p.worldID, &p.raw); err == nil {
-			pairs = append(pairs, p)
+		var r entryPropRow
+		if err := eRows.Scan(&r.id, &r.worldID, &r.raw); err == nil {
+			rows = append(rows, r)
 		}
 	}
 	eRows.Close()
 
-	for _, p := range pairs {
+	for _, r := range rows {
 		var m map[string]any
-		if err := json.Unmarshal([]byte(p.raw), &m); err != nil {
+		if err := json.Unmarshal([]byte(r.raw), &m); err != nil {
 			continue
 		}
-		for k := range m {
-			trimmed := strings.TrimSpace(k)
-			if trimmed != "" {
-				_, _ = conn.Exec(
-					`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-					p.worldID, trimmed, now,
-				)
+		normalized, changed := normalizeEntryPropertyMap(m)
+		if changed {
+			if b, err := json.Marshal(normalized); err == nil {
+				_, _ = conn.Exec(`UPDATE entries SET properties = ? WHERE id = ?`, string(b), r.id)
 			}
+		}
+		for k := range normalized {
+			_, _ = conn.Exec(
+				`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
+				r.worldID, k, now,
+			)
 		}
 	}
 	return nil
+}
+
+func normalizeEntryPropertyMap(m map[string]any) (map[string]string, bool) {
+	out := make(map[string]string, len(m))
+	changed := false
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		norm := strings.ToLower(strings.TrimSpace(k))
+		if norm == "" {
+			changed = true
+			continue
+		}
+		if k != norm {
+			changed = true
+			val := strings.TrimSpace(fmt.Sprintf("%v", m[k]))
+			if existing, ok := out[norm]; !ok || (existing == "" && val != "") {
+				out[norm] = val
+			}
+		}
+	}
+	for _, k := range keys {
+		norm := strings.ToLower(strings.TrimSpace(k))
+		if norm == "" || k != norm {
+			continue
+		}
+		rawVal := fmt.Sprintf("%v", m[k])
+		val := strings.TrimSpace(rawVal)
+		if val != rawVal {
+			changed = true
+		}
+		if existing, ok := out[norm]; !ok || val != "" || existing == "" {
+			out[norm] = val
+		}
+	}
+	return out, changed
 }
 
 func seedIfEmpty(conn *sql.DB) error {

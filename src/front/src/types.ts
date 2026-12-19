@@ -1,7 +1,13 @@
 export type EntryKind = 'lore' | 'location' | 'character' | 'objective' | 'other';
 export type Visibility = 'private' | 'shared';
 export type ViewMode = 'global' | 'current';
-export type SectionMode = 'wiki' | 'journals' | 'maps';
+export type SectionMode = 'wiki' | 'journals' | 'maps' | 'settings';
+export type SettingsTab = 'profile' | 'appearance' | 'backups' | 'security';
+export type ThemeMode = 'light' | 'dark';
+export type ThemePreset = 'default' | 'sepia' | 'forest' | 'midnight' | 'custom';
+export type FontSansOption = 'inter' | 'system' | 'humanist' | 'mono';
+export type FontSerifOption = 'newsreader' | 'garamond' | 'palatino' | 'sans';
+export type FontScaleOption = 'compact' | 'normal' | 'comfortable';
 
 export interface AuthState {
   authenticated: boolean;
@@ -121,4 +127,47 @@ export interface SearchResult {
   title: string;
   kind?: string;
   snippet: string;
+}
+
+export interface ProfileSettings {
+  display_name: string;
+  role: string;
+  bio: string;
+  avatar_color: string;
+}
+
+export interface AppearanceSettings {
+  theme_mode: ThemeMode;
+  theme_preset: ThemePreset;
+  custom_accent: string;
+  custom_bg: string;
+  custom_surface: string;
+  custom_text: string;
+  font_sans: FontSansOption;
+  font_serif: FontSerifOption;
+  font_scale: FontScaleOption;
+}
+
+export interface SecuritySettings {
+  auth_disabled: boolean;
+  password_source: 'database' | 'env' | 'none';
+  session_ttl_days: number;
+}
+
+export interface AppSettings {
+  profile: ProfileSettings;
+  appearance: AppearanceSettings;
+  security: SecuritySettings;
+}
+
+export interface BackupSnapshot {
+  name: string;
+  kind: 'manual' | 'pre-migration' | 'other';
+  size_bytes: number;
+  modified_at: string;
+}
+
+export interface BackupListResponse {
+  database_size_bytes: number;
+  backups: BackupSnapshot[];
 }

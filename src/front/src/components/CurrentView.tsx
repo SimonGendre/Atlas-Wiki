@@ -79,7 +79,7 @@ export const CurrentView: React.FC<CurrentViewProps> = ({
     }
   };
 
-  const propEntries = Object.entries(entry.properties || {});
+  const propEntries = Object.entries(entry.properties || {}).sort(([a], [b]) => a.localeCompare(b));
   const renderedHtml = markdownToHtml(entry.content_md, titleLookup);
 
   const hasApplicableMap = Boolean(context?.applicable_map);
