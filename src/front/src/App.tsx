@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -704,17 +703,6 @@ export default function App() {
           >
             <Search size={13} /> Search <span className="muted" style={{ fontSize: 11 }}>⌘K</span>
           </button>
-
-          {activeWorldId && (
-            <a
-              className="btn btn-sm"
-              href={`/api/v1/worlds/${activeWorldId}/export.zip`}
-              style={{ textDecoration: 'none' }}
-              title="Download full world backup (Markdown, journals, assets, maps.json ZIP)"
-            >
-              <Archive size={13} /> Backup World
-            </a>
-          )}
         </div>
       </header>
 

@@ -24,6 +24,13 @@ interface AnchorPos {
   visible: boolean;
 }
 
+interface OffscreenArrow {
+  left: number;
+  top: number;
+  angleDeg: number;
+  pin: MapPin;
+}
+
 interface MapCanvasProps {
   worldId: string;
   mapEntryId: string;
@@ -69,6 +76,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [editingPin, setEditingPin] = useState(false);
   const [draftCoord, setDraftCoord] = useState<{ x: number; y: number } | null>(null);
   const [anchorPos, setAnchorPos] = useState<AnchorPos | null>(null);
+  const [offscreenArrow, setOffscreenArrow] = useState<OffscreenArrow | null>(null);
 
   // Draft / Edit pin form state
   const [draftLabel, setDraftLabel] = useState('');
@@ -99,6 +107,54 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (selectedPin) return { x: selectedPin.x, y: selectedPin.y };
     return null;
   }, [draftCoord, selectedPin]);
+
+  const trackedPin = useMemo(() => {
+    if (selectedPin) return selectedPin;
+    if (focusedPinId) return pins.find((p) => p.id === focusedPinId) || null;
+    return null;
+  }, [selectedPin, focusedPinId, pins]);
+
+  const computeOffscreenArrow = useCallback(
+    (pin: MapPin | null): OffscreenArrow | null => {
+      const map = mapRef.current;
+      if (!map || !pin) return null;
+      const size = map.getSize();
+      if (size.x < 60 || size.y < 60) return null;
+
+      const lat = (1 - pin.y) * height;
+      const lng = pin.x * width;
+      const pt = map.latLngToContainerPoint([lat, lng]);
+
+      // Pin is inside the visible viewport — no off-screen arrow needed
+      if (pt.x >= 0 && pt.x <= size.x && pt.y >= 0 && pt.y <= size.y) {
+        return null;
+      }
+
+      const cx = size.x / 2;
+      const cy = size.y / 2;
+      const dx = pt.x - cx;
+      const dy = pt.y - cy;
+      if (dx === 0 && dy === 0) return null;
+
+      const pad = 22;
+      const halfW = Math.max(16, cx - pad);
+      const halfH = Math.max(16, cy - pad);
+      const tx = dx !== 0 ? halfW / Math.abs(dx) : Number.POSITIVE_INFINITY;
+      const ty = dy !== 0 ? halfH / Math.abs(dy) : Number.POSITIVE_INFINITY;
+      const t = Math.min(tx, ty);
+
+      let left = cx + dx * t;
+      let top = cy + dy * t;
+      // Keep clear of top-left Leaflet zoom controls
+      if (left < 56 && top < 92) {
+        top = Math.max(top, 92);
+      }
+
+      const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      return { left, top, angleDeg, pin };
+    },
+    [height, width]
+  );
 
   const computeAnchorPosition = useCallback(
     (coord: { x: number; y: number } | null, tallForm: boolean): AnchorPos | null => {
@@ -219,12 +275,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     };
   }, [asset.id, asset.url, width, height]);
 
-  // Keep anchored popover synchronized with map pan/zoom/resize
+  // Keep anchored popover & off-screen pin arrow synchronized with map pan/zoom/resize
   useEffect(() => {
     const map = mapRef.current;
     const tall = Boolean(draftCoord) || editingPin;
     const sync = () => {
       setAnchorPos(computeAnchorPosition(activeAnchorCoord, tall));
+      setOffscreenArrow(computeOffscreenArrow(trackedPin));
     };
     sync();
     if (!map) return;
@@ -232,7 +289,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return () => {
       map.off('move zoom resize', sync);
     };
-  }, [activeAnchorCoord, editingPin, draftCoord, computeAnchorPosition]);
+  }, [activeAnchorCoord, editingPin, draftCoord, trackedPin, computeAnchorPosition, computeOffscreenArrow]);
 
   // Click handler: place new pin or dismiss open popover
   useEffect(() => {
@@ -505,6 +562,45 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         style={{ cursor: placingMode ? 'crosshair' : 'grab' }}
       >
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+
+        {/* Tiny directional arrow pointing toward selected/focused pin when panned out of view */}
+        {offscreenArrow && (
+          <button
+            type="button"
+            className="pin-offscreen-arrow"
+            style={{
+              left: `${offscreenArrow.left}px`,
+              top: `${offscreenArrow.top}px`,
+              borderColor: offscreenArrow.pin.color || 'var(--accent)',
+            }}
+            title={`Jump to ${offscreenArrow.pin.label}`}
+            aria-label={`Jump to off-screen pin ${offscreenArrow.pin.label}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              const map = mapRef.current;
+              if (!map) return;
+              const lat = (1 - offscreenArrow.pin.y) * height;
+              const lng = offscreenArrow.pin.x * width;
+              map.panTo([lat, lng], { animate: true });
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              aria-hidden="true"
+              style={{
+                transform: `rotate(${offscreenArrow.angleDeg}deg)`,
+                display: 'block',
+              }}
+            >
+              <path
+                d="M2 2.5 L12 7 L2 11.5 L4.5 7 Z"
+                fill={offscreenArrow.pin.color || 'var(--accent)'}
+              />
+            </svg>
+          </button>
+        )}
 
         {/* Selected Pin Info OR Inline Edit Popover (anchored above/below pin) */}
         {selectedPin && popoverStyle && (

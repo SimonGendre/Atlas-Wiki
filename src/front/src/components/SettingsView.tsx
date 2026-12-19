@@ -430,10 +430,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {tab === 'world' && (
         <div className="settings-stack">
           <section className="settings-card">
-            <h2 className="settings-card-title">
-              <Globe2 size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-              {activeWorld ? `${activeWorld.name} — Statistics` : 'World Statistics'}
-            </h2>
+            <div className="settings-row" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+              <h2 className="settings-card-title" style={{ margin: 0 }}>
+                <Globe2 size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                {activeWorld ? `${activeWorld.name} — Statistics` : 'World Statistics'}
+              </h2>
+              {activeWorld && (
+                <a
+                  className="btn btn-sm"
+                  href={`/api/v1/worlds/${encodeURIComponent(activeWorld.id)}/export.zip`}
+                  style={{ textDecoration: 'none' }}
+                  title="Download full world backup (Markdown, journals, assets, maps.json ZIP)"
+                >
+                  <Archive size={13} /> Backup World (ZIP)
+                </a>
+              )}
+            </div>
             <div className="world-stats-grid">
               <div className="world-stat-card">
                 <strong>{entries.length}</strong>
