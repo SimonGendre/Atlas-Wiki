@@ -1,6 +1,6 @@
 # Worldbuilding Wiki & Interactive Atlas - Specification (v1)
 
-> Distilled from [requirements.md](./requirements.md) into a concrete, buildable architecture for a personal, self-hosted, 100% clientless worldbuilding web app.
+> a concrete, buildable architecture for a personal, self-hosted, 100% clientless worldbuilding web app.
 
 ---
 
