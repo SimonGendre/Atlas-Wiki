@@ -21,9 +21,12 @@ Atlas-Wiki/
     ├── go.mod / go.sum              # Go module (pure-Go SQLite, fpdf, bcrypt)
     ├── db/
     │   ├── db.go                    # SQLite WAL init, integrity check, pre-migration backups, seeding
+    │   ├── seed_assets/             # Embedded starter map images materialized into /data/uploads on first boot
     │   └── migrations/
-    │       ├── 001_init.sql         # Core tables + FTS5 search_index
-    │       └── 002_property_keys.sql# World-level reusable property keys table
+    │       ├── 001_init.sql                  # Core tables + FTS5 search_index
+    │       ├── 002_property_keys.sql         # World-level reusable property keys table
+    │       ├── 003_normalize_property_keys.sql # Lowercase & deduplicate existing property keys
+    │       └── 004_app_settings.sql          # Persisted profile, appearance & security settings
     ├── api/
     │   ├── webdist.go               # //go:embed all:webdist bridge
     │   ├── webdist/                 # Built Vite frontend bundle (embedded into Go binary)
@@ -43,7 +46,9 @@ Atlas-Wiki/
     │           ├── journals.go      # Chronological session journals CRUD & mentions
     │           ├── maps.go          # Asset uploads/serving, map attach/detach, pin CRUD, image sizing
     │           ├── search_export.go # SQLite FTS5 search + full world backup ZIP streaming
-    │           └── pdf_export.go    # Native A4 print-ready PDF generation for entries & journals
+    │           ├── world_import.go  # Lossless world backup ZIP restore/importer with ID remapping
+    │           ├── pdf_export.go    # Native A4 print-ready PDF generation for entries & journals
+    │           └── settings.go      # App settings (profile, theme/fonts, security) & SQLite snapshots
     ├── front/
     │   ├── index.html               # SPA HTML shell
     │   ├── package.json             # React 18, Tiptap v2, Leaflet, Lucide, Vite
@@ -55,13 +60,15 @@ Atlas-Wiki/
     │       ├── api.ts               # Typed fetch wrapper for /api/v1/* & PDF URL helpers
     │       ├── types.ts             # Shared TypeScript interfaces matching Go JSON models
     │       ├── markdown.ts          # Bidirectional Markdown <-> HTML converter (with wikilinks)
+    │       ├── theme.ts             # Theme presets, custom color derivation, font stacks & localStorage cache
     │       ├── styles.css           # Responsive light/dark theme tokens & layout CSS
     │       └── components/
-    │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal & Maps tabs
+    │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal/Maps tabs & quick settings footer
     │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image upload
     │           ├── MapCanvas.tsx        # Leaflet CRS.Simple map, draggable/editable pins, anchored popovers
     │           ├── CurrentView.tsx      # Split-screen view: reading/quick-edit + Map/Related Web toggle
     │           ├── JournalView.tsx      # Session cards stream & session editor
+    │           ├── SettingsView.tsx     # Settings page: Appearance/Fonts, Backups, Security, Profile
     │           └── QuickSearchModal.tsx # Cmd/Ctrl+K quick switcher & FTS5 search modal
     └── docker/
         ├── Dockerfile               # Multi-stage build: Vite SPA -> static Go binary -> Alpine

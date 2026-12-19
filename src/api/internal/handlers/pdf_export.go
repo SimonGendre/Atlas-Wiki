@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -157,7 +158,11 @@ func (s *Server) exportEntryPDF(w http.ResponseWriter, r *http.Request) {
 			pdf.Ln(6)
 		}
 		drawSectionHeading(pdf, tr, "Attached Map: "+entry.Title)
-		if ok := s.embedAssetImage(pdf, entry.MapAsset, 170, 105); !ok {
+		if rect, ok := s.embedAssetImageRect(pdf, entry.MapAsset, 170, 105); ok {
+			if len(pins) > 0 {
+				drawMapPinsOnPDF(pdf, rect, entry.WorldID, origin, pins)
+			}
+		} else {
 			pdf.SetFont("Helvetica", "I", 9.5)
 			pdf.SetTextColor(110, 108, 104)
 			pdf.MultiCell(0, 5.5, tr("Map image format ("+entry.MapAsset.MimeType+") is viewable in the interactive web atlas."), "", "L", false)
@@ -172,13 +177,19 @@ func (s *Server) exportEntryPDF(w http.ResponseWriter, r *http.Request) {
 				if pdf.GetY() > 270 {
 					pdf.AddPage()
 				}
-				pdf.SetFont("Helvetica", "", 9.5)
-				pdf.SetTextColor(60, 60, 64)
-				pdf.Write(5.5, tr("  - "))
-				if pin.TargetEntryID != nil {
+				pr, pg, pb := parseHexColor(pin.Color)
+				dotY := pdf.GetY() + 2.75
+				pdf.SetFillColor(pr, pg, pb)
+				pdf.SetDrawColor(28, 25, 23)
+				pdf.SetLineWidth(0.15)
+				pdf.Circle(23.2, dotY, 1.15, "FD")
+				pdf.SetLineWidth(0.2)
+				pdf.SetX(26.2)
+
+				if pin.TargetEntryID != nil && strings.TrimSpace(*pin.TargetEntryID) != "" {
 					pdf.SetFont("Helvetica", "U", 9.5)
 					pdf.SetTextColor(47, 79, 208)
-					pdf.WriteLinkString(5.5, tr(pin.Label), buildEntryURL(origin, entry.WorldID, *pin.TargetEntryID))
+					pdf.WriteLinkString(5.5, tr(pin.Label), buildEntryURL(origin, entry.WorldID, strings.TrimSpace(*pin.TargetEntryID)))
 				} else {
 					pdf.SetFont("Helvetica", "B", 9.5)
 					pdf.SetTextColor(28, 25, 23)
@@ -376,7 +387,7 @@ func (s *Server) renderMarkdownToPDF(
 	origin string,
 	titleLookup map[string]string,
 ) {
-	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(md, "\r\n", "\n"), "\u00A0", " "), "\n")
 	inCode := false
 	var codeBuf []string
 
@@ -593,27 +604,39 @@ func writeInlineRichPDF(
 	}
 }
 
+type pdfImageRect struct {
+	x float64
+	y float64
+	w float64
+	h float64
+}
+
 func (s *Server) embedAssetImage(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH float64) bool {
+	_, ok := s.embedAssetImageRect(pdf, asset, maxW, maxH)
+	return ok
+}
+
+func (s *Server) embedAssetImageRect(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH float64) (pdfImageRect, bool) {
 	imgType := fpdfImageType(asset.MimeType, asset.Filename)
 	if imgType == "" {
-		return false
+		return pdfImageRect{}, false
 	}
 	diskPath := filepath.Join(s.Cfg.DataDir, "uploads", asset.WorldID, asset.Filename)
 	data, err := os.ReadFile(diskPath)
 	if err != nil {
-		return false
+		return pdfImageRect{}, false
 	}
 	opt := fpdf.ImageOptions{ImageType: imgType, ReadDpi: true}
 	name := "asset-" + asset.ID
 	info := pdf.RegisterImageOptionsReader(name, opt, bytes.NewReader(data))
 	if info == nil || pdf.Err() {
-		return false
+		return pdfImageRect{}, false
 	}
 
 	w := info.Width()
 	h := info.Height()
 	if w <= 0 || h <= 0 {
-		return false
+		return pdfImageRect{}, false
 	}
 	scale := maxW / w
 	if h*scale > maxH {
@@ -629,7 +652,56 @@ func (s *Server) embedAssetImage(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH
 	y := pdf.GetY() + 1
 	pdf.ImageOptions(name, x, y, drawW, drawH, false, opt, 0, "")
 	pdf.SetY(y + drawH + 3)
-	return true
+	return pdfImageRect{x: x, y: y, w: drawW, h: drawH}, true
+}
+
+func drawMapPinsOnPDF(pdf *fpdf.Fpdf, rect pdfImageRect, worldID, origin string, pins []models.MapPin) {
+	const (
+		outerRadius = 2.15
+		innerRadius = 1.55
+		hitRadius   = 2.8
+	)
+
+	savedY := pdf.GetY()
+	for _, pin := range pins {
+		px := rect.x + clamp01(pin.X)*rect.w
+		py := rect.y + clamp01(pin.Y)*rect.h
+		r, g, b := parseHexColor(pin.Color)
+
+		// White halo with subtle dark outline for high contrast on any map background
+		pdf.SetFillColor(255, 255, 255)
+		pdf.SetDrawColor(28, 25, 23)
+		pdf.SetLineWidth(0.25)
+		pdf.Circle(px, py, outerRadius, "FD")
+
+		// Inner colored pin dot
+		pdf.SetFillColor(r, g, b)
+		pdf.Circle(px, py, innerRadius, "F")
+
+		if pin.TargetEntryID != nil && strings.TrimSpace(*pin.TargetEntryID) != "" {
+			targetURL := buildEntryURL(origin, worldID, strings.TrimSpace(*pin.TargetEntryID))
+			pdf.LinkString(px-hitRadius, py-hitRadius, hitRadius*2, hitRadius*2, targetURL)
+		}
+	}
+	pdf.SetLineWidth(0.2)
+	pdf.SetY(savedY)
+}
+
+func parseHexColor(raw string) (int, int, int) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	if len(s) == 3 {
+		s = string([]byte{s[0], s[0], s[1], s[1], s[2], s[2]})
+	}
+	if len(s) != 6 {
+		return 59, 130, 246
+	}
+	r, err1 := strconv.ParseUint(s[0:2], 16, 8)
+	g, err2 := strconv.ParseUint(s[2:4], 16, 8)
+	b, err3 := strconv.ParseUint(s[4:6], 16, 8)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 59, 130, 246
+	}
+	return int(r), int(g), int(b)
 }
 
 func fpdfImageType(mimeType, filename string) string {

@@ -25,7 +25,7 @@ func NewServer(db *sql.DB, cfg config.Config, staticFS fs.FS, log *logger.Logger
 	return &Server{
 		DB:       db,
 		Cfg:      cfg,
-		Auth:     auth.NewManager(cfg, log),
+		Auth:     auth.NewManager(db, cfg, log),
 		StaticFS: staticFS,
 		Log:      log,
 	}
@@ -51,6 +51,7 @@ func (s *Server) Routes() http.Handler {
 	// Worlds & shared property keys
 	api.HandleFunc("GET /api/v1/worlds", s.listWorlds)
 	api.HandleFunc("POST /api/v1/worlds", s.createWorld)
+	api.HandleFunc("POST /api/v1/worlds/import.zip", s.importWorldZip)
 	api.HandleFunc("PATCH /api/v1/worlds/{id}", s.updateWorld)
 	api.HandleFunc("DELETE /api/v1/worlds/{id}", s.deleteWorld)
 	api.HandleFunc("GET /api/v1/worlds/{id}/property-keys", s.listPropertyKeys)
@@ -89,6 +90,16 @@ func (s *Server) Routes() http.Handler {
 	// Search & World Backup ZIP
 	api.HandleFunc("GET /api/v1/worlds/{id}/search", s.searchWorld)
 	api.HandleFunc("GET /api/v1/worlds/{id}/export.zip", s.exportWorldZip)
+
+	// Settings & Database Backups
+	api.HandleFunc("GET /api/v1/settings", s.getSettings)
+	api.HandleFunc("PATCH /api/v1/settings", s.updateSettings)
+	api.HandleFunc("POST /api/v1/settings/password", s.updatePassword)
+	api.HandleFunc("POST /api/v1/settings/revoke-sessions", s.revokeAllSessions)
+	api.HandleFunc("GET /api/v1/backups", s.listBackups)
+	api.HandleFunc("POST /api/v1/backups/snapshot", s.createBackupSnapshot)
+	api.HandleFunc("GET /api/v1/backups/{name}/download", s.downloadBackupSnapshot)
+	api.HandleFunc("DELETE /api/v1/backups/{name}", s.deleteBackupSnapshot)
 
 	mux.Handle("/api/v1/", s.Auth.Middleware(api))
 

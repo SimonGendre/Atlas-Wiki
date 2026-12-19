@@ -1,3 +1,9 @@
+function normalizeWrappingSpaces(text: string): string {
+  // Replace non-breaking spaces (often introduced by pasting from rich text / contenteditable)
+  // with regular breakable spaces so paragraphs wrap cleanly at word boundaries.
+  return text.replace(/\u00A0/g, ' ');
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -7,7 +13,13 @@ function escapeHtml(text: string): string {
 }
 
 function renderInlineMarkdown(text: string, titleLookup?: Record<string, string>): string {
-  let out = escapeHtml(text);
+  // Collapse accidental spaces between a wikilink token and attached punctuation/possessives
+  // (e.g. "[[entry:...|Lyra]] 's sister" -> "[[entry:...|Lyra]]'s sister").
+  const tightened = normalizeWrappingSpaces(text).replace(
+    /(\[\[entry:[a-zA-Z0-9_-]+(?:\|[^\]]*)?\]\])[ \t]+(?=(?:['’]s\b|[.,)\]]))/g,
+    '$1'
+  );
+  let out = escapeHtml(tightened);
 
   // Wikilinks: [[entry:<id>|Label]] or [[entry:<id>]]
   out = out.replace(
@@ -175,7 +187,7 @@ export function markdownToHtml(md: string, titleLookup?: Record<string, string>)
 
 function serializeInline(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    return node.textContent || '';
+    return normalizeWrappingSpaces(node.textContent || '');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return '';
@@ -185,7 +197,7 @@ function serializeInline(node: Node): string {
 
   const wikiId = el.getAttribute('data-wikilink-id');
   if (wikiId) {
-    const label = el.getAttribute('data-wikilink-label') || el.textContent || wikiId;
+    const label = (el.getAttribute('data-wikilink-label') || el.textContent || wikiId).trim();
     return `[[entry:${wikiId}|${label}]]`;
   }
 

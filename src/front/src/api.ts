@@ -1,15 +1,22 @@
 import type {
+  AppSettings,
+  AppearanceSettings,
   Asset,
   AuthState,
+  BackupListResponse,
+  BackupSnapshot,
   Entry,
   EntryContext,
   EntryKind,
   EntrySummary,
   Journal,
   MapPin,
+  ProfileSettings,
   SearchResult,
+  SecuritySettings,
   Visibility,
   World,
+  WorldImportResult,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -51,8 +58,23 @@ export const api = {
     request<World>('/api/v1/worlds', jsonInit('POST', { name, description })),
   updateWorld: (id: string, patch: Partial<Pick<World, 'name' | 'description'>>) =>
     request<World>(`/api/v1/worlds/${id}`, jsonInit('PATCH', patch)),
-  deleteWorld: (id: string) =>
-    request<{ deleted: boolean }>(`/api/v1/worlds/${id}`, { method: 'DELETE' }),
+  deleteWorld: (id: string, confirmName?: string) => {
+    const qs = confirmName ? `?confirm=${encodeURIComponent(confirmName)}` : '';
+    return request<{ deleted: boolean }>(`/api/v1/worlds/${encodeURIComponent(id)}${qs}`, {
+      method: 'DELETE',
+    });
+  },
+  importWorldZip: (file: File, name?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (name && name.trim()) {
+      form.append('name', name.trim());
+    }
+    return request<WorldImportResult>('/api/v1/worlds/import.zip', {
+      method: 'POST',
+      body: form,
+    });
+  },
   listPropertyKeys: (worldId: string) =>
     request<string[]>(`/api/v1/worlds/${worldId}/property-keys`),
   createPropertyKey: (worldId: string, key: string) =>
@@ -177,4 +199,28 @@ export const api = {
     `/api/v1/entries/${encodeURIComponent(entryId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
   journalPdfUrl: (journalId: string) =>
     `/api/v1/journals/${encodeURIComponent(journalId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
+
+  // Settings & Backups
+  getSettings: () => request<AppSettings>('/api/v1/settings'),
+  updateSettings: (patch: {
+    profile?: Partial<ProfileSettings>;
+    appearance?: Partial<AppearanceSettings>;
+    security?: { session_ttl_days?: number };
+  }) => request<AppSettings>('/api/v1/settings', jsonInit('PATCH', patch)),
+  updatePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean; security: SecuritySettings }>(
+      '/api/v1/settings/password',
+      jsonInit('POST', { current_password, new_password })
+    ),
+  revokeAllSessions: (keep_current = true) =>
+    request<{ ok: boolean; keep_current: boolean }>(
+      '/api/v1/settings/revoke-sessions',
+      jsonInit('POST', { keep_current })
+    ),
+  listBackups: () => request<BackupListResponse>('/api/v1/backups'),
+  createBackupSnapshot: () =>
+    request<BackupSnapshot>('/api/v1/backups/snapshot', { method: 'POST' }),
+  deleteBackupSnapshot: (name: string) =>
+    request<{ deleted: boolean }>(`/api/v1/backups/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  backupDownloadUrl: (name: string) => `/api/v1/backups/${encodeURIComponent(name)}/download`,
 };

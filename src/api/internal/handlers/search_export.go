@@ -102,10 +102,11 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 	// Load all entries
 	type entryRow struct {
 		id, title, kind, content, props, visibility, createdAt, updatedAt string
+		sortOrder                                                         int
 		parentID, mapAssetID                                              sql.NullString
 	}
 	rows, err := s.DB.Query(`
-		SELECT id, parent_id, title, kind, content_md, properties, map_asset_id, visibility, created_at, updated_at
+		SELECT id, parent_id, sort_order, title, kind, content_md, properties, map_asset_id, visibility, created_at, updated_at
 		FROM entries WHERE world_id = ?
 		ORDER BY sort_order ASC, title COLLATE NOCASE ASC
 	`, worldID)
@@ -117,7 +118,7 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 	hasChildren := make(map[string]bool)
 	for rows.Next() {
 		var e entryRow
-		if err := rows.Scan(&e.id, &e.parentID, &e.title, &e.kind, &e.content, &e.props, &e.mapAssetID, &e.visibility, &e.createdAt, &e.updatedAt); err == nil {
+		if err := rows.Scan(&e.id, &e.parentID, &e.sortOrder, &e.title, &e.kind, &e.content, &e.props, &e.mapAssetID, &e.visibility, &e.createdAt, &e.updatedAt); err == nil {
 			entriesByID[e.id] = e
 			orderedEntries = append(orderedEntries, e)
 			if e.parentID.Valid {
@@ -126,6 +127,19 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
+
+	// world.json metadata for lossless re-import
+	if wf, err := zw.Create("world.json"); err == nil {
+		enc := json.NewEncoder(wf)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]string{
+			"id":          world.ID,
+			"slug":        world.Slug,
+			"name":        world.Name,
+			"description": world.Description,
+			"exported_at": models.NowISO(),
+		})
+	}
 
 	// Helper to replace [[entry:id|Label]] -> [[Title]]
 	rewriteLinks := func(md string) string {
@@ -173,6 +187,10 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 		var sb strings.Builder
 		sb.WriteString("---\n")
 		sb.WriteString(fmt.Sprintf("id: %s\n", e.id))
+		if e.parentID.Valid {
+			sb.WriteString(fmt.Sprintf("parent_id: %s\n", e.parentID.String))
+		}
+		sb.WriteString(fmt.Sprintf("sort_order: %d\n", e.sortOrder))
 		sb.WriteString(fmt.Sprintf("title: %q\n", e.title))
 		sb.WriteString(fmt.Sprintf("kind: %s\n", e.kind))
 		sb.WriteString(fmt.Sprintf("visibility: %s\n", e.visibility))

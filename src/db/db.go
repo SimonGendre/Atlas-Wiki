@@ -18,6 +18,9 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+//go:embed seed_assets/*
+var seedAssetsFS embed.FS
+
 // LogFunc is an optional callback used to report database lifecycle/migration events.
 type LogFunc func(action, message string, kv ...any)
 
@@ -87,9 +90,14 @@ func Open(dataDir string, logFn LogFunc) (*sql.DB, error) {
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
 
-	if err := seedIfEmpty(conn); err != nil {
+	if err := seedIfEmpty(conn, dataDir); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("seed initial data: %w", err)
+	}
+
+	if err := ensureSeedAssetFiles(conn, dataDir); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ensure starter map files: %w", err)
 	}
 
 	if err := backfillPropertyKeys(conn); err != nil {
@@ -225,7 +233,8 @@ func runMigrations(conn *sql.DB, dataDir string, existedBefore bool, emit LogFun
 	return nil
 }
 
-// backfillPropertyKeys ensures every world has the default property keys plus any keys already used in its entries.
+// backfillPropertyKeys ensures every world has the default property keys plus any keys already used in its entries,
+// and normalizes any legacy mixed-case entry property keys to lowercase.
 func backfillPropertyKeys(conn *sql.DB) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 
@@ -244,46 +253,151 @@ func backfillPropertyKeys(conn *sql.DB) error {
 
 	for _, wid := range worldIDs {
 		for _, k := range DefaultPropertyKeys {
+			norm := strings.ToLower(strings.TrimSpace(k))
+			if norm == "" {
+				continue
+			}
 			_, _ = conn.Exec(
 				`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-				wid, k, now,
+				wid, norm, now,
 			)
 		}
 	}
 
-	eRows, err := conn.Query(`SELECT world_id, properties FROM entries WHERE properties IS NOT NULL AND properties != '' AND properties != '{}'`)
+	eRows, err := conn.Query(`SELECT id, world_id, properties FROM entries WHERE properties IS NOT NULL AND properties != '' AND properties != '{}'`)
 	if err != nil {
 		return err
 	}
-	type pair struct{ worldID, raw string }
-	pairs := make([]pair, 0)
+	type entryPropRow struct{ id, worldID, raw string }
+	rows := make([]entryPropRow, 0)
 	for eRows.Next() {
-		var p pair
-		if err := eRows.Scan(&p.worldID, &p.raw); err == nil {
-			pairs = append(pairs, p)
+		var r entryPropRow
+		if err := eRows.Scan(&r.id, &r.worldID, &r.raw); err == nil {
+			rows = append(rows, r)
 		}
 	}
 	eRows.Close()
 
-	for _, p := range pairs {
+	for _, r := range rows {
 		var m map[string]any
-		if err := json.Unmarshal([]byte(p.raw), &m); err != nil {
+		if err := json.Unmarshal([]byte(r.raw), &m); err != nil {
 			continue
 		}
-		for k := range m {
-			trimmed := strings.TrimSpace(k)
-			if trimmed != "" {
-				_, _ = conn.Exec(
-					`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-					p.worldID, trimmed, now,
-				)
+		normalized, changed := normalizeEntryPropertyMap(m)
+		if changed {
+			if b, err := json.Marshal(normalized); err == nil {
+				_, _ = conn.Exec(`UPDATE entries SET properties = ? WHERE id = ?`, string(b), r.id)
 			}
+		}
+		for k := range normalized {
+			_, _ = conn.Exec(
+				`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
+				r.worldID, k, now,
+			)
 		}
 	}
 	return nil
 }
 
-func seedIfEmpty(conn *sql.DB) error {
+func normalizeEntryPropertyMap(m map[string]any) (map[string]string, bool) {
+	out := make(map[string]string, len(m))
+	changed := false
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		norm := strings.ToLower(strings.TrimSpace(k))
+		if norm == "" {
+			changed = true
+			continue
+		}
+		if k != norm {
+			changed = true
+			val := strings.TrimSpace(fmt.Sprintf("%v", m[k]))
+			if existing, ok := out[norm]; !ok || (existing == "" && val != "") {
+				out[norm] = val
+			}
+		}
+	}
+	for _, k := range keys {
+		norm := strings.ToLower(strings.TrimSpace(k))
+		if norm == "" || k != norm {
+			continue
+		}
+		rawVal := fmt.Sprintf("%v", m[k])
+		val := strings.TrimSpace(rawVal)
+		if val != rawVal {
+			changed = true
+		}
+		if existing, ok := out[norm]; !ok || val != "" || existing == "" {
+			out[norm] = val
+		}
+	}
+	return out, changed
+}
+
+type starterMapSeed struct {
+	assetID   string
+	embedFile string
+	filename  string
+	width     int
+	height    int
+}
+
+var starterMaps = []starterMapSeed{
+	{
+		assetID:   "asset-starter-aethelgard",
+		embedFile: "seed_assets/aethelgard-map.jpg",
+		filename:  "asset-starter-aethelgard.jpg",
+		width:     1200,
+		height:    800,
+	},
+	{
+		assetID:   "asset-starter-highspire",
+		embedFile: "seed_assets/highspire-map.jpg",
+		filename:  "asset-starter-highspire.jpg",
+		width:     1200,
+		height:    1718,
+	},
+}
+
+func writeStarterAssetIfMissing(dataDir, worldID string, m starterMapSeed) (int64, error) {
+	data, err := seedAssetsFS.ReadFile(m.embedFile)
+	if err != nil {
+		return 0, err
+	}
+	worldDir := filepath.Join(dataDir, "uploads", worldID)
+	if err := os.MkdirAll(worldDir, 0o755); err != nil {
+		return 0, err
+	}
+	destPath := filepath.Join(worldDir, m.filename)
+	if _, err := os.Stat(destPath); os.IsNotExist(err) {
+		if err := os.WriteFile(destPath, data, 0o644); err != nil {
+			return 0, err
+		}
+	}
+	return int64(len(data)), nil
+}
+
+// ensureSeedAssetFiles restores embedded starter map images on disk if referenced in DB but missing in uploads/.
+func ensureSeedAssetFiles(conn *sql.DB, dataDir string) error {
+	for _, m := range starterMaps {
+		var worldID string
+		err := conn.QueryRow(`SELECT world_id FROM assets WHERE id = ?`, m.assetID).Scan(&worldID)
+		if err != nil {
+			continue
+		}
+		if _, err := writeStarterAssetIfMissing(dataDir, worldID, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func seedIfEmpty(conn *sql.DB, dataDir string) error {
 	var count int
 	if err := conn.QueryRow(`SELECT COUNT(1) FROM worlds`).Scan(&count); err != nil {
 		return err
@@ -300,6 +414,16 @@ func seedIfEmpty(conn *sql.DB) error {
 	objID := "entry-sunken-lantern"
 	journalID := "journal-session-1"
 
+	// Materialize starter map images into DATA_DIR/uploads/world-starter/
+	starterSizes := make(map[string]int64, len(starterMaps))
+	for _, m := range starterMaps {
+		sz, err := writeStarterAssetIfMissing(dataDir, worldID, m)
+		if err != nil {
+			return fmt.Errorf("write starter map %s: %w", m.filename, err)
+		}
+		starterSizes[m.assetID] = sz
+	}
+
 	tx, err := conn.Begin()
 	if err != nil {
 		return err
@@ -313,19 +437,29 @@ func seedIfEmpty(conn *sql.DB) error {
 		return err
 	}
 
-	rootContent := "# Welcome to Aethelgard\n\nAethelgard is a fractured coastal realm known for its cliffside archives and mist-veiled archipelagos.\n\nKey starting points:\n- Capital city: [[entry:" + cityID + "|Highspire]]\n- Notable scholar: [[entry:" + charID + "|Archivist Lyra]]\n- Current mystery: [[entry:" + objID + "|The Sunken Lantern]]\n\nUpload a map image to this entry to begin placing clickable pins."
-	cityContent := "# Highspire\n\nBuilt into chalk cliffs above the Salt Reach, Highspire houses the Grand Observatory and the tidal locks.\n\n[[entry:" + charID + "|Archivist Lyra]] maintains the lower vaults here, where rumors of [[entry:" + objID + "|The Sunken Lantern]] first surfaced."
-	charContent := "# Archivist Lyra\n\nKeeper of cartographic records in [[entry:" + cityID + "|Highspire]]. She believes old harbor charts point toward [[entry:" + objID + "|The Sunken Lantern]]."
-	objContent := "# The Sunken Lantern\n\nAn ancient navigational beacon lost beneath the outer shoals of [[entry:" + rootID + "|Aethelgard]]. Recovering its prism could reopen the northern sea lanes."
+	for _, m := range starterMaps {
+		if _, err := tx.Exec(`
+			INSERT INTO assets (id, world_id, filename, mime_type, width, height, size_bytes, created_at)
+			VALUES (?, ?, ?, 'image/jpeg', ?, ?, ?, ?)
+		`, m.assetID, worldID, m.filename, m.width, m.height, starterSizes[m.assetID], now); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+
+	rootContent := "Aethelgard is a fractured coastal realm known for its cliffside archives and mist-veiled archipelagos.\n\n## Key Starting Points\n\n- Capital city: [[entry:" + cityID + "|Highspire]]\n- Notable scholar: [[entry:" + charID + "|Archivist Lyra]]\n- Current mystery: [[entry:" + objID + "|The Sunken Lantern]]\n\nExplore the attached continent map on the right, click pins to jump directly to locations, or add new pins of your own."
+	cityContent := "Built into chalk cliffs above the Salt Reach, Highspire houses the Grand Observatory and the tidal locks.\n\n[[entry:" + charID + "|Archivist Lyra]] maintains the lower vaults here, where rumors of [[entry:" + objID + "|The Sunken Lantern]] first surfaced."
+	charContent := "Keeper of cartographic records in [[entry:" + cityID + "|Highspire]]. She believes old harbor charts point toward [[entry:" + objID + "|The Sunken Lantern]]."
+	objContent := "An ancient navigational beacon lost beneath the outer shoals of [[entry:" + rootID + "|Aethelgard]]. Recovering its prism could reopen the northern sea lanes."
 
 	entries := []struct {
-		id, parent, title, kind, content, props string
-		order                                   int
+		id, parent, title, kind, content, props, mapAssetID string
+		order                                               int
 	}{
-		{rootID, "", "Aethelgard", "location", rootContent, `{"region":"Continent","era":"Third Tide"}`, 0},
-		{cityID, rootID, "Highspire", "location", cityContent, `{"population":"~42,000","type":"Port City"}`, 0},
-		{charID, cityID, "Archivist Lyra", "character", charContent, `{"role":"Cartographer","faction":"Salt Archive"}`, 0},
-		{objID, rootID, "The Sunken Lantern", "objective", objContent, `{"status":"Active","priority":"High"}`, 1},
+		{rootID, "", "Aethelgard", "location", rootContent, `{"region":"Continent","era":"Third Tide"}`, "asset-starter-aethelgard", 0},
+		{cityID, rootID, "Highspire", "location", cityContent, `{"population":"~42,000","type":"Port City"}`, "asset-starter-highspire", 0},
+		{charID, cityID, "Archivist Lyra", "character", charContent, `{"role":"Cartographer","faction":"Salt Archive"}`, "", 0},
+		{objID, rootID, "The Sunken Lantern", "objective", objContent, `{"status":"Active","priority":"High"}`, "", 1},
 	}
 
 	for _, e := range entries {
@@ -333,10 +467,14 @@ func seedIfEmpty(conn *sql.DB) error {
 		if e.parent != "" {
 			parentArg = e.parent
 		}
+		var mapAssetArg any
+		if e.mapAssetID != "" {
+			mapAssetArg = e.mapAssetID
+		}
 		if _, err := tx.Exec(`
-			INSERT INTO entries (id, world_id, parent_id, sort_order, title, kind, content_md, properties, visibility, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private', ?, ?)
-		`, e.id, worldID, parentArg, e.order, e.title, e.kind, e.content, e.props, now, now); err != nil {
+			INSERT INTO entries (id, world_id, parent_id, sort_order, title, kind, content_md, properties, map_asset_id, visibility, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'private', ?, ?)
+		`, e.id, worldID, parentArg, e.order, e.title, e.kind, e.content, e.props, mapAssetArg, now, now); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -344,6 +482,24 @@ func seedIfEmpty(conn *sql.DB) error {
 			INSERT INTO search_index (world_id, doc_type, doc_id, title, content_md)
 			VALUES (?, 'entry', ?, ?, ?)
 		`, worldID, e.id, e.title, e.content); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+
+	seedPins := []struct {
+		id, mapEntryID, targetEntryID, label, category, color string
+		x, y                                                  float64
+	}{
+		{"pin-starter-highspire", rootID, cityID, "Highspire", "city", "#10b981", 0.3279, 0.5094},
+		{"pin-starter-lyra", cityID, charID, "Archivist Lyra", "npc", "#f59e0b", 0.6217, 0.5295},
+		{"pin-starter-lantern", cityID, objID, "The Sunken Lantern", "objective", "#3b82f6", 0.8355, 0.7201},
+	}
+	for _, p := range seedPins {
+		if _, err := tx.Exec(`
+			INSERT INTO map_pins (id, world_id, map_entry_id, target_entry_id, label, x, y, category, color, icon, visibility, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pin', 'private', ?)
+		`, p.id, worldID, p.mapEntryID, p.targetEntryID, p.label, p.x, p.y, p.category, p.color, now); err != nil {
 			_ = tx.Rollback()
 			return err
 		}

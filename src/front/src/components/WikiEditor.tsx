@@ -6,8 +6,8 @@ import Image from '@tiptap/extension-image';
 import {
   Bold,
   Code,
-  Heading1,
   Heading2,
+  Heading3,
   ImagePlus,
   Italic,
   Link2,
@@ -120,6 +120,12 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
       }
     },
     editorProps: {
+      transformPastedText(text) {
+        return text.replace(/\u00A0/g, ' ');
+      },
+      transformPastedHTML(html) {
+        return html.replace(/&nbsp;/gi, ' ').replace(/\u00A0/g, ' ');
+      },
       handleClick(_view, _pos, event) {
         const target = event.target as HTMLElement | null;
         const linkEl = target?.closest?.('[data-wikilink-id]') as HTMLElement | null;
@@ -151,13 +157,10 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
       chain.deleteRange(suggestRange);
     }
     chain
-      .insertContent([
-        {
-          type: 'wikiLink',
-          attrs: { entryId: entry.id, label: entry.title },
-        },
-        { type: 'text', text: ' ' },
-      ])
+      .insertContent({
+        type: 'wikiLink',
+        attrs: { entryId: entry.id, label: entry.title },
+      })
       .run();
     setSuggestQuery(null);
     setSuggestRange(null);
@@ -202,19 +205,19 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
       <div className="tiptap-toolbar">
         <button
           type="button"
-          className={editor.isActive('heading', { level: 1 }) ? 'active' : ''}
-          onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-          title="Heading 1"
+          className={editor.isActive('heading', { level: 2 }) ? 'active' : ''}
+          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+          title="Section Heading (H2)"
         >
-          <Heading1 size={14} />
+          <Heading2 size={14} />
         </button>
         <button
           type="button"
-          className={editor.isActive('heading', { level: 2 }) ? 'active' : ''}
-          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-          title="Heading 2"
+          className={editor.isActive('heading', { level: 3 }) ? 'active' : ''}
+          onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+          title="Subheading (H3)"
         >
-          <Heading2 size={14} />
+          <Heading3 size={14} />
         </button>
         <button
           type="button"
