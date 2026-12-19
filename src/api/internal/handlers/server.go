@@ -51,6 +51,7 @@ func (s *Server) Routes() http.Handler {
 	// Worlds & shared property keys
 	api.HandleFunc("GET /api/v1/worlds", s.listWorlds)
 	api.HandleFunc("POST /api/v1/worlds", s.createWorld)
+	api.HandleFunc("POST /api/v1/worlds/import.zip", s.importWorldZip)
 	api.HandleFunc("PATCH /api/v1/worlds/{id}", s.updateWorld)
 	api.HandleFunc("DELETE /api/v1/worlds/{id}", s.deleteWorld)
 	api.HandleFunc("GET /api/v1/worlds/{id}/property-keys", s.listPropertyKeys)

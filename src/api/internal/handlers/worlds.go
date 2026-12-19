@@ -3,6 +3,8 @@ package handlers
 import (
 	"database/sql"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"worldbuilding-app/api/internal/models"
@@ -133,7 +135,29 @@ func (s *Server) updateWorld(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" || id != filepath.Base(id) {
+		writeError(w, http.StatusBadRequest, "invalid world id")
+		return
+	}
+
+	var worldName string
+	err := s.DB.QueryRow(`SELECT name FROM worlds WHERE id = ?`, id).Scan(&worldName)
+	if err == sql.ErrNoRows {
+		writeError(w, http.StatusNotFound, "world not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	// If caller supplies a confirmation name (?confirm=...), enforce exact match
+	if confirm := strings.TrimSpace(r.URL.Query().Get("confirm")); confirm != "" && confirm != worldName {
+		writeError(w, http.StatusBadRequest, "world name confirmation does not match")
+		return
+	}
+
 	tx, err := s.DB.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -141,6 +165,14 @@ func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.Exec(`DELETE FROM links WHERE source_type = 'entry' AND source_id IN (SELECT id FROM entries WHERE world_id = ?)`, id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM links WHERE source_type = 'journal' AND source_id IN (SELECT id FROM journals WHERE world_id = ?)`, id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if _, err := tx.Exec(`DELETE FROM search_index WHERE world_id = ?`, id); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -160,6 +192,11 @@ func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.audit("world.delete", "Deleted world", "world_id", id)
+	// Clean up uploaded asset files for the deleted world
+	if s.Cfg.DataDir != "" {
+		_ = os.RemoveAll(filepath.Join(s.Cfg.DataDir, "uploads", id))
+	}
+
+	s.audit("world.delete", "Deleted world", "world_id", id, "name", worldName)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

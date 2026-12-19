@@ -20,8 +20,9 @@ All API routes are served under `/api/v1`. Unless noted otherwise, endpoints req
 | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/worlds` | Yes | List all worlds ordered by creation time |
 | `POST` | `/api/v1/worlds` | Yes | Create a new world (auto-generates unique slug and seeds default property keys) |
+| `POST` | `/api/v1/worlds/import.zip` | Yes | Restore/import a world from an exported backup ZIP (`multipart/form-data`, `file` + optional `name`) |
 | `PATCH` | `/api/v1/worlds/{id}` | Yes | Update a world's `name` or `description` |
-| `DELETE` | `/api/v1/worlds/{id}` | Yes | Delete a world and cascade-delete its entries, journals, assets, pins, and search docs |
+| `DELETE` | `/api/v1/worlds/{id}` | Yes | Delete a world, its uploads, and cascade-delete all data (supports optional `?confirm=<world_name>`) |
 | `GET` | `/api/v1/worlds/{id}/property-keys` | Yes | List all reusable property keys defined for a world (sorted alphabetically) |
 | `POST` | `/api/v1/worlds/{id}/property-keys` | Yes | Register a new reusable property key for a world |
 

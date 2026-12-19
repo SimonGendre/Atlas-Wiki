@@ -16,6 +16,7 @@ import type {
   SecuritySettings,
   Visibility,
   World,
+  WorldImportResult,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -57,8 +58,23 @@ export const api = {
     request<World>('/api/v1/worlds', jsonInit('POST', { name, description })),
   updateWorld: (id: string, patch: Partial<Pick<World, 'name' | 'description'>>) =>
     request<World>(`/api/v1/worlds/${id}`, jsonInit('PATCH', patch)),
-  deleteWorld: (id: string) =>
-    request<{ deleted: boolean }>(`/api/v1/worlds/${id}`, { method: 'DELETE' }),
+  deleteWorld: (id: string, confirmName?: string) => {
+    const qs = confirmName ? `?confirm=${encodeURIComponent(confirmName)}` : '';
+    return request<{ deleted: boolean }>(`/api/v1/worlds/${encodeURIComponent(id)}${qs}`, {
+      method: 'DELETE',
+    });
+  },
+  importWorldZip: (file: File, name?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (name && name.trim()) {
+      form.append('name', name.trim());
+    }
+    return request<WorldImportResult>('/api/v1/worlds/import.zip', {
+      method: 'POST',
+      body: form,
+    });
+  },
   listPropertyKeys: (worldId: string) =>
     request<string[]>(`/api/v1/worlds/${worldId}/property-keys`),
   createPropertyKey: (worldId: string, key: string) =>

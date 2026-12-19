@@ -21,6 +21,7 @@ Atlas-Wiki/
     ├── go.mod / go.sum              # Go module (pure-Go SQLite, fpdf, bcrypt)
     ├── db/
     │   ├── db.go                    # SQLite WAL init, integrity check, pre-migration backups, seeding
+    │   ├── seed_assets/             # Embedded starter map images materialized into /data/uploads on first boot
     │   └── migrations/
     │       ├── 001_init.sql                  # Core tables + FTS5 search_index
     │       ├── 002_property_keys.sql         # World-level reusable property keys table
@@ -45,6 +46,7 @@ Atlas-Wiki/
     │           ├── journals.go      # Chronological session journals CRUD & mentions
     │           ├── maps.go          # Asset uploads/serving, map attach/detach, pin CRUD, image sizing
     │           ├── search_export.go # SQLite FTS5 search + full world backup ZIP streaming
+    │           ├── world_import.go  # Lossless world backup ZIP restore/importer with ID remapping
     │           ├── pdf_export.go    # Native A4 print-ready PDF generation for entries & journals
     │           └── settings.go      # App settings (profile, theme/fonts, security) & SQLite snapshots
     ├── front/

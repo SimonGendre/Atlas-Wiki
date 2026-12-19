@@ -33,3 +33,7 @@ More detail in [docs](./docs/)
 ## Local Development (Go 1.23+ & Node 20+)
 
 I used the local docker image to test and run every builds. 
+
+# AI Usage
+To be completely transparent, I didn't write most of the code in this repository by hand. I designed the architecture, chose the stack, defined the UX, and manually tested and reviewed the output. I used AI as a very fast junior developer to implement my specs.
+There is still a lot of design, iteration, and feature research behind the scenes. AI was simply a speedrunning tool so I could ship something solid during exam season. Who knows, if I were unemployed, maybe I would have done it 100% with Stack Overflow instead.

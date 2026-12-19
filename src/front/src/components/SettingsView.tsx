@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
+  ArrowRight,
   Check,
   Database,
   Download,
@@ -13,6 +15,7 @@ import {
   Save,
   Sun,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -26,6 +29,7 @@ import type {
   SettingsTab,
   ThemePreset,
   World,
+  WorldImportResult,
 } from '../types';
 import { api } from '../api';
 import {
@@ -46,6 +50,9 @@ interface SettingsViewProps {
   entries: EntrySummary[];
   journalsCount: number;
   onWorldUpdated: () => void;
+  onWorldDeleted: (deletedWorldId: string) => Promise<void>;
+  onWorldImported: (world: World) => Promise<void>;
+  onSwitchWorld: (worldId: string) => void;
   onPreviewAppearance: (next: AppearanceSettings) => void;
   onSettingsSaved: (next: AppSettings) => void;
   onLoggedOut: () => void;
@@ -96,20 +103,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   entries,
   journalsCount,
   onWorldUpdated,
+  onWorldDeleted,
+  onWorldImported,
+  onSwitchWorld,
   onPreviewAppearance,
   onSettingsSaved,
   onLoggedOut,
 }) => {
-  // World dashboard draft
+  // World dashboard draft & safe deletion state
   const [worldNameDraft, setWorldNameDraft] = useState(activeWorld?.name || '');
   const [worldDescDraft, setWorldDescDraft] = useState(activeWorld?.description || '');
   const [savingWorld, setSavingWorld] = useState(false);
   const [worldNotice, setWorldNotice] = useState('');
+  const [armingDeleteWorld, setArmingDeleteWorld] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingWorld, setDeletingWorld] = useState(false);
+  const [deleteWorldError, setDeleteWorldError] = useState('');
+
+  // World ZIP import state
+  const [importWorldName, setImportWorldName] = useState('');
+  const [importingZip, setImportingZip] = useState(false);
+  const [importResult, setImportResult] = useState<WorldImportResult | null>(null);
+  const [importError, setImportError] = useState('');
+  const importZipInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setWorldNameDraft(activeWorld?.name || '');
     setWorldDescDraft(activeWorld?.description || '');
     setWorldNotice('');
+    setArmingDeleteWorld(false);
+    setDeleteConfirmText('');
+    setDeleteWorldError('');
   }, [activeWorld?.id, activeWorld?.name, activeWorld?.description]);
 
   const handleSaveWorld = async (e: React.FormEvent) => {
@@ -128,6 +152,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setWorldNotice(err instanceof Error ? err.message : 'Failed to save world');
     } finally {
       setSavingWorld(false);
+    }
+  };
+
+  const handleDeleteWorld = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorld) return;
+    if (deleteConfirmText.trim() !== activeWorld.name.trim()) {
+      setDeleteWorldError(`Please type "${activeWorld.name}" exactly to confirm deletion.`);
+      return;
+    }
+    setDeletingWorld(true);
+    setDeleteWorldError('');
+    try {
+      await api.deleteWorld(activeWorld.id, deleteConfirmText.trim());
+      setArmingDeleteWorld(false);
+      setDeleteConfirmText('');
+      await onWorldDeleted(activeWorld.id);
+    } catch (err) {
+      setDeleteWorldError(err instanceof Error ? err.message : 'Failed to delete world');
+    } finally {
+      setDeletingWorld(false);
+    }
+  };
+
+  const handleImportZipFile = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    setImportingZip(true);
+    setImportError('');
+    setImportResult(null);
+    try {
+      const res = await api.importWorldZip(file, importWorldName);
+      setImportResult(res);
+      setImportWorldName('');
+      await onWorldImported(res.world);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to import world backup ZIP');
+    } finally {
+      setImportingZip(false);
     }
   };
   // Profile draft
@@ -401,45 +465,121 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </section>
 
           {activeWorld && (
-            <form onSubmit={handleSaveWorld} className="settings-stack">
-              <section className="settings-card">
-                <h2 className="settings-card-title">World Details</h2>
-                <div className="settings-form-stack">
-                  <label className="settings-field">
-                    <span className="settings-label">World Name</span>
-                    <input
-                      className="text-input"
-                      value={worldNameDraft}
-                      onChange={(e) => {
-                        setWorldNameDraft(e.target.value);
-                        setWorldNotice('');
-                      }}
-                      required
-                    />
-                  </label>
-                  <label className="settings-field">
-                    <span className="settings-label">Description</span>
-                    <textarea
-                      className="text-input"
-                      rows={3}
-                      value={worldDescDraft}
-                      onChange={(e) => {
-                        setWorldDescDraft(e.target.value);
-                        setWorldNotice('');
-                      }}
-                      placeholder="Short premise or campaign summary..."
-                    />
-                  </label>
+            <>
+              <form onSubmit={handleSaveWorld} className="settings-stack">
+                <section className="settings-card">
+                  <h2 className="settings-card-title">World Details</h2>
+                  <div className="settings-form-stack">
+                    <label className="settings-field">
+                      <span className="settings-label">World Name</span>
+                      <input
+                        className="text-input"
+                        value={worldNameDraft}
+                        onChange={(e) => {
+                          setWorldNameDraft(e.target.value);
+                          setWorldNotice('');
+                        }}
+                        required
+                      />
+                    </label>
+                    <label className="settings-field">
+                      <span className="settings-label">Description</span>
+                      <textarea
+                        className="text-input"
+                        rows={3}
+                        value={worldDescDraft}
+                        onChange={(e) => {
+                          setWorldDescDraft(e.target.value);
+                          setWorldNotice('');
+                        }}
+                        placeholder="Short premise or campaign summary..."
+                      />
+                    </label>
+                  </div>
+                </section>
+                <div className="settings-actions-bar">
+                  <div style={{ flex: 1 }} />
+                  {worldNotice && <span className="settings-notice"><Check size={13} /> {worldNotice}</span>}
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingWorld}>
+                    <Save size={13} /> {savingWorld ? 'Saving...' : 'Save World Details'}
+                  </button>
                 </div>
+              </form>
+
+              <section className="settings-card settings-danger-card">
+                <div className="settings-row" style={{ flexWrap: 'wrap', gap: 12 }}>
+                  <div>
+                    <h2 className="settings-card-title" style={{ color: 'var(--danger)', marginBottom: 4 }}>
+                      <AlertTriangle size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+                      Danger Zone — Delete World
+                    </h2>
+                    <div className="muted" style={{ fontSize: 12.5 }}>
+                      Permanently delete <strong>{activeWorld.name}</strong> along with all {entries.length}{' '}
+                      {entries.length === 1 ? 'entry' : 'entries'}, {mapsCount}{' '}
+                      {mapsCount === 1 ? 'map' : 'maps'}, {journalsCount}{' '}
+                      {journalsCount === 1 ? 'journal' : 'journals'}, pins, and uploaded files. This cannot be undone.
+                    </div>
+                  </div>
+                  {!armingDeleteWorld && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => {
+                        setArmingDeleteWorld(true);
+                        setDeleteConfirmText('');
+                        setDeleteWorldError('');
+                      }}
+                    >
+                      <Trash2 size={13} /> Delete World...
+                    </button>
+                  )}
+                </div>
+
+                {armingDeleteWorld && (
+                  <form onSubmit={handleDeleteWorld} className="danger-confirm-box">
+                    <label className="settings-field">
+                      <span className="settings-label">
+                        Type <code>{activeWorld.name}</code> to confirm permanent deletion:
+                      </span>
+                      <input
+                        type="text"
+                        className="text-input"
+                        value={deleteConfirmText}
+                        onChange={(e) => {
+                          setDeleteConfirmText(e.target.value);
+                          setDeleteWorldError('');
+                        }}
+                        placeholder={activeWorld.name}
+                        autoComplete="off"
+                        autoFocus
+                      />
+                    </label>
+                    {deleteWorldError && <div className="settings-error">{deleteWorldError}</div>}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setArmingDeleteWorld(false);
+                          setDeleteConfirmText('');
+                          setDeleteWorldError('');
+                        }}
+                        disabled={deletingWorld}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-danger-solid btn-sm"
+                        disabled={deletingWorld || deleteConfirmText.trim() !== activeWorld.name.trim()}
+                      >
+                        <Trash2 size={13} /> {deletingWorld ? 'Deleting...' : 'Permanently Delete World'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </section>
-              <div className="settings-actions-bar">
-                <div style={{ flex: 1 }} />
-                {worldNotice && <span className="settings-notice"><Check size={13} /> {worldNotice}</span>}
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingWorld}>
-                  <Save size={13} /> {savingWorld ? 'Saving...' : 'Save World Details'}
-                </button>
-              </div>
-            </form>
+            </>
           )}
         </div>
       )}
@@ -656,6 +796,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* BACKUPS TAB */}
       {tab === 'backups' && (
         <div className="settings-stack">
+          <section className="settings-card">
+            <h2 className="settings-card-title">Restore / Import World from Backup ZIP</h2>
+            <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
+              Upload a ZIP archive created by <strong>Export ZIP</strong> to restore its wiki tree, cross-links, session journals, maps, assets, and pins into a new world.
+            </p>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="text-input"
+                style={{ flex: 1, minWidth: 220 }}
+                value={importWorldName}
+                onChange={(e) => setImportWorldName(e.target.value)}
+                placeholder="Optional world name override (defaults to backup name)..."
+                disabled={importingZip}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={importingZip}
+                onClick={() => importZipInputRef.current?.click()}
+              >
+                <Upload size={13} /> {importingZip ? 'Importing ZIP...' : 'Upload & Import ZIP'}
+              </button>
+              <input
+                ref={importZipInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                style={{ display: 'none' }}
+                onChange={handleImportZipFile}
+              />
+            </div>
+
+            {importError && (
+              <div className="settings-error" style={{ marginTop: 12 }}>
+                {importError}
+              </div>
+            )}
+
+            {importResult && (
+              <div className="import-success-banner">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Check size={14} style={{ color: 'var(--accent)' }} />
+                    Imported “{importResult.world.name}”
+                  </div>
+                  <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                    {importResult.entries_imported} entries • {importResult.journals_imported} journals •{' '}
+                    {importResult.assets_imported} assets • {importResult.pins_imported} map pins
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onSwitchWorld(importResult.world.id)}
+                >
+                  Open World <ArrowRight size={13} />
+                </button>
+              </div>
+            )}
+          </section>
+
           <section className="settings-card">
             <h2 className="settings-card-title">World Exports (Markdown + Assets ZIP)</h2>
             <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>

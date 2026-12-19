@@ -2,8 +2,64 @@ package db
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestOpenSeedsStarterMapsAndPins(t *testing.T) {
+	tmpDir := t.TempDir()
+	conn, err := Open(tmpDir, nil)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Both starter map files should be materialized in uploads/world-starter/
+	for _, filename := range []string{"asset-starter-aethelgard.jpg", "asset-starter-highspire.jpg"} {
+		fullPath := filepath.Join(tmpDir, "uploads", "world-starter", filename)
+		info, err := os.Stat(fullPath)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("expected seeded starter map %s on disk, err=%v", fullPath, err)
+		}
+	}
+
+	var aethelgardMap, highspireMap string
+	if err := conn.QueryRow(`SELECT COALESCE(map_asset_id, '') FROM entries WHERE id = 'entry-aethelgard'`).Scan(&aethelgardMap); err != nil {
+		t.Fatalf("query aethelgard map: %v", err)
+	}
+	if err := conn.QueryRow(`SELECT COALESCE(map_asset_id, '') FROM entries WHERE id = 'entry-highspire'`).Scan(&highspireMap); err != nil {
+		t.Fatalf("query highspire map: %v", err)
+	}
+	if aethelgardMap != "asset-starter-aethelgard" || highspireMap != "asset-starter-highspire" {
+		t.Fatalf("unexpected starter map bindings: aethelgard=%q highspire=%q", aethelgardMap, highspireMap)
+	}
+
+	var pinCount int
+	if err := conn.QueryRow(`SELECT COUNT(1) FROM map_pins WHERE world_id = 'world-starter'`).Scan(&pinCount); err != nil {
+		t.Fatalf("query starter pins: %v", err)
+	}
+	if pinCount < 3 {
+		t.Fatalf("expected at least 3 seeded pins, got %d", pinCount)
+	}
+
+	// Deleting one starter image on disk and reopening should restore it automatically
+	removed := filepath.Join(tmpDir, "uploads", "world-starter", "asset-starter-aethelgard.jpg")
+	if err := os.Remove(removed); err != nil {
+		t.Fatalf("remove starter file: %v", err)
+	}
+	_ = conn.Close()
+
+	conn2, err := Open(tmpDir, nil)
+	if err != nil {
+		t.Fatalf("re-Open failed: %v", err)
+	}
+	defer conn2.Close()
+
+	if _, err := os.Stat(removed); err != nil {
+		t.Fatalf("expected missing starter map file to be restored on reopen: %v", err)
+	}
+}
 
 func TestOpenNormalizesLegacyPropertyKeys(t *testing.T) {
 	tmpDir := t.TempDir()

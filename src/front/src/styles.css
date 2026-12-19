@@ -200,6 +200,43 @@ button:disabled {
   color: var(--danger);
 }
 
+.btn-danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--danger);
+}
+
+.settings-danger-card {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.danger-confirm-box {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-success-banner {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .btn-ghost {
   border-color: transparent;
   background: transparent;
@@ -882,22 +919,25 @@ button:disabled {
 
 .wikilink-chip {
   display: inline;
-  padding: 0 4px;
+  padding: 0;
   margin: 0;
-  border-radius: 4px;
-  background: var(--accent-soft);
+  border-radius: 3px;
+  background: transparent;
   color: var(--accent);
-  font-family: var(--font-sans);
-  font-size: 0.88em;
+  font-family: inherit;
+  font-size: inherit;
   font-weight: 600;
   cursor: pointer;
-  text-decoration: none;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  transition: background-color 0.12s ease, text-decoration-color 0.12s ease;
 }
 
 .wikilink-chip:hover {
-  text-decoration: underline;
+  background: var(--accent-soft);
+  text-decoration-color: var(--accent);
 }
 
 .wiki-suggest-popover {

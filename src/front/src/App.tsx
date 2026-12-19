@@ -791,6 +791,33 @@ export default function App() {
                       entries={entries}
                       journalsCount={journals.length}
                       onWorldUpdated={() => void loadWorlds()}
+                      onWorldDeleted={async (deletedId) => {
+                        const list = await api.listWorlds();
+                        setWorlds(list);
+                        const nextWorld = list.find((w) => w.id !== deletedId) || null;
+                        setActiveWorldId(nextWorld?.id || '');
+                        setSelectedEntryId(null);
+                        setSelectedJournalId(null);
+                        if (!nextWorld) {
+                          setEntries([]);
+                          setJournals([]);
+                          setActiveEntry(null);
+                          setEntryContext(null);
+                          setEntryPins([]);
+                        }
+                        setSection('wiki');
+                        setViewMode('global');
+                      }}
+                      onWorldImported={async () => {
+                        await loadWorlds();
+                      }}
+                      onSwitchWorld={(worldId) => {
+                        setActiveWorldId(worldId);
+                        setSelectedEntryId(null);
+                        setSelectedJournalId(null);
+                        setSection('wiki');
+                        setViewMode('global');
+                      }}
                       onPreviewAppearance={handlePreviewAppearance}
                       onSettingsSaved={setAppSettings}
                       onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}

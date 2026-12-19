@@ -171,3 +171,11 @@ export interface BackupListResponse {
   database_size_bytes: number;
   backups: BackupSnapshot[];
 }
+
+export interface WorldImportResult {
+  world: World;
+  entries_imported: number;
+  journals_imported: number;
+  assets_imported: number;
+  pins_imported: number;
+}
