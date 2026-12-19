@@ -1,6 +1,5 @@
 export type EntryKind = 'lore' | 'location' | 'character' | 'objective' | 'other';
 export type Visibility = 'private' | 'shared';
-export type ViewMode = 'global' | 'current';
 export type SectionMode = 'wiki' | 'journals' | 'maps' | 'settings';
 export type SettingsTab = 'world' | 'profile' | 'appearance' | 'backups' | 'security';
 export type ThemeMode = 'light' | 'dark';

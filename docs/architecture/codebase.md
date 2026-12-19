@@ -66,8 +66,8 @@ Atlas-Wiki/
     │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal/Maps tabs & quick settings footer
     │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image upload
     │           ├── MapCanvas.tsx        # Leaflet CRS.Simple map, draggable/editable pins, anchored popovers
-    │           ├── CurrentView.tsx      # Split-screen view: reading/quick-edit + Map/Related Web toggle
-    │           ├── JournalView.tsx      # Session cards stream & session editor
+    │           ├── EntrySidePanel.tsx   # Collapsible draggable right panel: Map & aerated Related Web tabs
+    │           ├── JournalView.tsx      # Session cards stream, session editor & collapsible References panel
     │           ├── SettingsView.tsx     # Settings page: Appearance/Fonts, Backups, Security, Profile
     │           └── QuickSearchModal.tsx # Cmd/Ctrl+K quick switcher & FTS5 search modal
     └── docker/
@@ -92,8 +92,8 @@ Atlas-Wiki/
 | **Single-page A4 PDF export** | `src/api/internal/handlers/pdf_export.go` |
 | **Full world ZIP backup & FTS5 search** | `src/api/internal/handlers/search_export.go` |
 | **Shared world property keys** | `src/api/internal/handlers/properties.go`, `src/front/src/App.tsx` |
-| **Global View, URL history (`pushState`/`popstate`)** | `src/front/src/App.tsx` |
-| **Current View (Split-Screen + Map/Related Web toggle)** | `src/front/src/components/CurrentView.tsx` |
+| **Unified Workspace, URL history (`pushState`/`popstate`)** | `src/front/src/App.tsx` |
+| **Entry Right Side Panel (Map / Related Web toggle)** | `src/front/src/components/EntrySidePanel.tsx` |
 | **Tiptap editor & `[[` autocomplete** | `src/front/src/components/WikiEditor.tsx`, `src/front/src/markdown.ts` |
 | **Interactive Leaflet map, draggable/editable pins, popovers** | `src/front/src/components/MapCanvas.tsx` |
 | **Chronological Session Journals UI** | `src/front/src/components/JournalView.tsx` |

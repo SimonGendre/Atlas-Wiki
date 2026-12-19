@@ -106,7 +106,16 @@ func (s *Server) Routes() http.Handler {
 	// Embedded SPA static files + client-side fallback
 	mux.Handle("/", s.spaHandler())
 
-	return withCORS(mux)
+	return withForwardedClientIP(withCORS(mux))
+}
+
+func withForwardedClientIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ip := auth.ClientIP(r); ip != "" {
+			r.RemoteAddr = ip
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) spaHandler() http.Handler {
