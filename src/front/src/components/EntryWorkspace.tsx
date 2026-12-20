@@ -18,6 +18,7 @@ import { api } from '../api';
 import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
 import { EntrySidePanel, type SidePanelTab } from './EntrySidePanel';
+import { useDialog } from './DialogProvider';
 
 interface EntryWorkspaceProps {
   worldId: string;
@@ -48,6 +49,7 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   onOpenJournal,
   onDirtyChange,
 }) => {
+  const { confirm, notify } = useDialog();
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null);
   const [entryContext, setEntryContext] = useState<EntryContext | null>(null);
   const [entryPins, setEntryPins] = useState<MapPin[]>([]);
@@ -66,8 +68,8 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   const lastAutoSideEntryIdRef = useRef<string | null>(null);
   const userCollapsedSidePanelRef = useRef<boolean>(false);
   const loadReqIdRef = useRef<number>(0);
-  const activeEntryIdRef = useRef<string | null>(null);
-  activeEntryIdRef.current = activeEntry?.id ?? null;
+  const activeEntryRef = useRef<Entry | null>(null);
+  activeEntryRef.current = activeEntry;
 
   const {
     panelPct: sidePanelPct,
@@ -162,11 +164,11 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
       setDirtyEntry(false);
       await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed');
+      notify(err instanceof Error ? err.message : 'Save failed', 'error');
     } finally {
       setSavingEntry(false);
     }
-  }, [activeEntry, loadActiveEntry, onEntriesChanged]);
+  }, [activeEntry, loadActiveEntry, notify, onEntriesChanged]);
 
   useSaveShortcut(Boolean(activeEntry && dirtyEntry && !savingEntry), () => {
     void handleSaveEntry();
@@ -179,16 +181,28 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
       setActiveEntry(updated);
       await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Move failed');
+      notify(err instanceof Error ? err.message : 'Move failed', 'error');
     }
   };
 
   const handleDeleteEntry = async () => {
     if (!activeEntry) return;
-    if (!confirm(`Delete "${activeEntry.title}"? Child entries will be promoted to root.`)) return;
-    await api.deleteEntry(activeEntry.id);
-    setDirtyEntry(false);
-    await onEntryDeleted();
+    const entryTitle = activeEntry.title.trim() || 'Untitled';
+    const confirmed = await confirm({
+      title: `Delete "${entryTitle}"?`,
+      message: 'Child entries will be promoted to root.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'No',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteEntry(activeEntry.id);
+      setDirtyEntry(false);
+      await onEntryDeleted();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Delete failed', 'error');
+    }
   };
 
   const handleUploadMap = async (ev: React.ChangeEvent<HTMLInputElement>) => {
@@ -204,25 +218,47 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
       setSidePanelOpen(true);
       await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Map upload failed');
+      notify(err instanceof Error ? err.message : 'Map upload failed', 'error');
     } finally {
       setUploadingMap(false);
     }
   };
 
   const handleDetachMap = useCallback(async () => {
-    const entryId = activeEntryIdRef.current;
-    if (!entryId || !confirm('Remove the attached map image from this entry?')) return;
-    await api.detachEntryMap(entryId);
-    await Promise.all([onEntriesChanged(), loadActiveEntry(entryId)]);
-  }, [loadActiveEntry, onEntriesChanged]);
-
-  const handlePinsChanged = useCallback(() => {
-    const entryId = activeEntryIdRef.current;
-    if (entryId) {
-      void loadActiveEntry(entryId);
+    const current = activeEntryRef.current;
+    if (!current) return;
+    const confirmed = await confirm({
+      title: `Remove map from "${current.title.trim() || 'Untitled'}"?`,
+      message: 'The map image will be detached from this entry.',
+      confirmLabel: 'Yes, Remove',
+      cancelLabel: 'No',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.detachEntryMap(current.id);
+      await Promise.all([onEntriesChanged(), loadActiveEntry(current.id)]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to remove map', 'error');
     }
-  }, [loadActiveEntry]);
+  }, [confirm, loadActiveEntry, notify, onEntriesChanged]);
+
+  const handlePinsChanged = useCallback(async () => {
+    const current = activeEntryRef.current;
+    if (!current) return;
+    const reqId = loadReqIdRef.current;
+    try {
+      const [ctx, pins] = await Promise.all([
+        api.getEntryContext(current.id),
+        current.map_asset_id ? api.listEntryPins(current.id) : Promise.resolve<MapPin[]>([]),
+      ]);
+      if (reqId !== loadReqIdRef.current || activeEntryRef.current?.id !== current.id) return;
+      setEntryContext(ctx);
+      setEntryPins(pins);
+    } catch {
+      // keep existing state if refresh fails transiently
+    }
+  }, []);
 
   const handleAddProperty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -367,9 +403,14 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
                 >
                   <MapIcon size={13} />
                   Map
-                  {activeEntry.map_asset && entryPins.length > 0 && (
-                    <span style={{ fontSize: 11, opacity: 0.8 }}>({entryPins.length})</span>
-                  )}
+                  {(() => {
+                    const count = activeEntry.map_asset
+                      ? entryPins.length
+                      : entryContext?.applicable_map?.pins.length || 0;
+                    return count > 0 ? (
+                      <span style={{ fontSize: 11, opacity: 0.8 }}>({count})</span>
+                    ) : null;
+                  })()}
                 </button>
 
                 <button

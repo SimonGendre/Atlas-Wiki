@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Asset, EntryKind, EntrySummary, MapPin, Visibility } from '../types';
 import { api } from '../api';
+import { useDialog } from './DialogProvider';
 
 const PIN_CATEGORIES = ['location', 'city', 'landmark', 'npc', 'objective', 'danger', 'other'];
 const PIN_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#64748b'];
@@ -62,6 +63,9 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   onEntryCreated,
   onNavigateEntry,
 }) => {
+  const { confirm, notify } = useDialog();
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
@@ -370,7 +374,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             }
             onPinsChangedRef.current();
           } catch (err) {
-            alert(err instanceof Error ? err.message : 'Failed to move pin');
+            notifyRef.current(err instanceof Error ? err.message : 'Failed to move pin', 'error');
             onPinsChangedRef.current();
           }
         });
@@ -452,7 +456,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       setPlacingMode(false);
       onPinsChanged();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to create pin');
+      notify(err instanceof Error ? err.message : 'Failed to create pin', 'error');
     } finally {
       setSavingPin(false);
     }
@@ -475,21 +479,28 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       setEditingPin(false);
       onPinsChanged();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to update pin');
+      notify(err instanceof Error ? err.message : 'Failed to update pin', 'error');
     } finally {
       setSavingPin(false);
     }
   };
 
-  const handleDeletePin = async (pinId: string) => {
-    if (!confirm('Delete this map pin?')) return;
+  const handleDeletePin = async (pin: MapPin) => {
+    const confirmed = await confirm({
+      title: `Delete pin "${pin.label}"?`,
+      message: 'This pin will be removed from the map.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'No',
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
-      await api.deletePin(pinId);
+      await api.deletePin(pin.id);
       setSelectedPin(null);
       setEditingPin(false);
       onPinsChanged();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete pin');
+      notify(err instanceof Error ? err.message : 'Failed to delete pin', 'error');
     }
   };
 
@@ -504,6 +515,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
   return (
     <div
+      className="map-canvas-shell"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -789,7 +801,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
-                        onClick={() => handleDeletePin(selectedPin.id)}
+                        onClick={() => void handleDeletePin(selectedPin)}
                       >
                         <Trash2 size={12} />
                       </button>

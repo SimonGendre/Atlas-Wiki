@@ -3,6 +3,7 @@ import { Archive, ArrowRight, Check, Database, Download, RefreshCw, Trash2, Uplo
 import type { BackupListResponse, World, WorldImportResult } from '../../types';
 import { api } from '../../api';
 import { formatBytes, formatDateTime } from '../../utils/format';
+import { useDialog } from '../DialogProvider';
 
 interface BackupsSettingsTabProps {
   worlds: World[];
@@ -15,6 +16,7 @@ export const BackupsSettingsTab: React.FC<BackupsSettingsTabProps> = ({
   onWorldImported,
   onSwitchWorld,
 }) => {
+  const { confirm } = useDialog();
   const [importWorldName, setImportWorldName] = useState('');
   const [importingZip, setImportingZip] = useState(false);
   const [importResult, setImportResult] = useState<WorldImportResult | null>(null);
@@ -76,7 +78,14 @@ export const BackupsSettingsTab: React.FC<BackupsSettingsTabProps> = ({
   };
 
   const handleDeleteSnapshot = async (name: string) => {
-    if (!confirm(`Delete snapshot "${name}"?`)) return;
+    const confirmed = await confirm({
+      title: `Delete snapshot "${name}"?`,
+      message: 'This database backup file will be permanently removed from disk.',
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'No',
+      danger: true,
+    });
+    if (!confirmed) return;
     setBackupNotice('');
     try {
       await api.deleteBackupSnapshot(name);

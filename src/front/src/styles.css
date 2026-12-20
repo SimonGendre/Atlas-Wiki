@@ -17,6 +17,10 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-serif: 'Newsreader', Georgia, Cambria, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-base: 240ms;
+  --dur-slow: 320ms;
 }
 
 [data-theme='dark'] {
@@ -89,6 +93,7 @@ button:disabled {
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
 
 .topbar-left,
@@ -161,6 +166,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 
 .view-toggle button.active {
@@ -180,7 +186,16 @@ button:disabled {
   border-radius: 8px;
   font-size: clamp(12.5px, 0.82vw, 14px);
   font-weight: 500;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    filter var(--dur-fast) ease,
+    transform 120ms ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .btn:hover:not(:disabled) {
@@ -272,6 +287,7 @@ button:disabled {
   flex-direction: column;
   flex-shrink: 0;
   min-height: 0;
+  transition: background-color var(--dur-base) ease, border-color var(--dur-base) ease;
 }
 
 .sidebar-tabs {
@@ -295,6 +311,12 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.sidebar-tab:hover:not(.active) {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .sidebar-tab.active {
@@ -330,6 +352,7 @@ button:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .pill.active {
@@ -423,6 +446,7 @@ button:disabled {
   font-size: clamp(13.5px, 0.88vw, 15px);
   user-select: none;
   cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .sidebar-recent-block {
@@ -468,6 +492,7 @@ button:disabled {
   border-radius: 7px;
   font-size: 13px;
   text-align: left;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .sidebar-recent-row:hover {
@@ -522,6 +547,7 @@ button:disabled {
   padding: 2px;
   border-radius: 4px;
   color: var(--text-muted);
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .tree-row:hover .tree-add-child {
@@ -569,6 +595,7 @@ button:disabled {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 0 clamp(24px, 3.6vw, 56px) 72px;
+  transition: background-color var(--dur-base) ease;
 }
 
 /* Generous centered writing column — no cramped box chrome */
@@ -577,6 +604,7 @@ button:disabled {
   max-width: clamp(780px, 84%, 1040px);
   margin: 0 auto;
   padding-top: clamp(16px, 2vw, 28px);
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
 }
 
 .global-map-panel {
@@ -587,6 +615,8 @@ button:disabled {
   min-height: 0;
   background: var(--bg-elev);
   overflow: hidden;
+  animation: atlasSlideInRight var(--dur-base) var(--ease-out);
+  transition: background-color var(--dur-base) ease;
 }
 
 .global-map-panel-bar {
@@ -609,6 +639,7 @@ button:disabled {
   gap: 10px;
   padding: 28px;
   background: var(--bg);
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
 }
 
 /* Draggable vertical split divider (used in Current View & Global View Map Panel) */
@@ -731,6 +762,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  animation: atlasSlideDown var(--dur-base) var(--ease-out);
 }
 
 .details-meta-row {
@@ -803,6 +835,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
 .tiptap-toolbar button:hover,
@@ -904,6 +937,7 @@ button:disabled {
   border-radius: 10px;
   box-shadow: var(--shadow-md);
   padding: 6px;
+  animation: atlasSlideDown var(--dur-fast) var(--ease-out);
 }
 
 .wiki-suggest-item {
@@ -917,6 +951,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   font-size: 13.5px;
+  transition: background-color var(--dur-fast) ease;
 }
 
 .wiki-suggest-item:hover,
@@ -1027,6 +1062,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
 }
 
 .accordion-card {
@@ -1083,6 +1119,7 @@ button:disabled {
 .accordion-body {
   padding: 16px 18px 18px;
   border-top: 1px solid var(--border);
+  animation: atlasSlideDown var(--dur-fast) var(--ease-out);
 }
 
 .card {
@@ -1138,6 +1175,10 @@ button:disabled {
 }
 
 /* Interactive Map */
+.map-canvas-shell {
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
+}
+
 .map-header {
   display: flex;
   flex-wrap: wrap;
@@ -1230,6 +1271,7 @@ button:disabled {
   border-radius: var(--radius);
   padding: 14px 16px;
   box-shadow: var(--shadow-md);
+  animation: atlasFadeIn var(--dur-fast) var(--ease-out);
 }
 
 .pin-popover-above {
@@ -1291,6 +1333,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
 }
 
 .journal-meta-grid {
@@ -1343,11 +1386,13 @@ button:disabled {
   border-radius: var(--radius);
   padding: clamp(18px, 1.8vw, 26px);
   cursor: pointer;
-  transition: border-color 0.15s ease;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) ease;
 }
 
 .journal-card:hover {
   border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 /* Modal */
@@ -1356,10 +1401,12 @@ button:disabled {
   inset: 0;
   z-index: 1000;
   background: rgba(15, 18, 24, 0.55);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: flex-start;
   justify-content: center;
   padding-top: 10vh;
+  animation: atlasBackdropIn var(--dur-fast) ease-out;
 }
 
 .modal-card {
@@ -1369,6 +1416,131 @@ button:disabled {
   border-radius: 12px;
   box-shadow: var(--shadow-md);
   overflow: hidden;
+  animation: atlasModalIn var(--dur-base) var(--ease-out);
+}
+
+/* Confirmation Dialog */
+.confirm-backdrop {
+  align-items: center;
+  padding: 20px;
+}
+
+.confirm-dialog {
+  width: min(430px, 92vw);
+  padding: 20px;
+}
+
+.confirm-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.confirm-dialog-title {
+  font-size: 16px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.confirm-dialog-message {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.dialog-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  margin-left: 2px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-muted);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dialog-kbd-on-solid {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* Toast Notifications */
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 36px));
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  line-height: 1.4;
+  animation: atlasToastIn var(--dur-base) var(--ease-out);
+}
+
+.toast-error {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--border));
+}
+
+.toast-error .toast-icon {
+  color: var(--danger);
+}
+
+.toast-success .toast-icon {
+  color: var(--accent);
+}
+
+.toast-info .toast-icon {
+  color: var(--text-muted);
+}
+
+.toast-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.toast-close {
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  flex-shrink: 0;
 }
 
 .login-shell {
@@ -1518,6 +1690,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: atlasFadeIn var(--dur-base) var(--ease-out);
 }
 
 .settings-card {
@@ -1819,5 +1992,78 @@ button:disabled {
   }
   .sidebar-quick-btn span {
     display: none;
+  }
+}
+
+/* Smooth UI Transitions & Keyframes */
+@keyframes atlasFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes atlasSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes atlasSlideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes atlasBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes atlasModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes atlasToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

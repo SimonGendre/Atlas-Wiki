@@ -17,6 +17,7 @@ import { api } from '../api';
 import { extractWikilinkIds, stripMarkdownExcerpt } from '../markdown';
 import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
+import { useDialog } from './DialogProvider';
 
 interface JournalViewProps {
   worldId: string;
@@ -35,6 +36,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
   onNavigateEntry,
   onJournalsMutated,
 }) => {
+  const { confirm, notify } = useDialog();
   const [journals, setJournals] = useState<Journal[]>([]);
   const [order, setOrder] = useState<'desc' | 'asc'>('desc');
   const [active, setActive] = useState<Journal | null>(null);
@@ -146,7 +148,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
       selectActive(created);
       onJournalsMutated();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to create session');
+      notify(err instanceof Error ? err.message : 'Failed to create session', 'error');
     }
   };
 
@@ -167,7 +169,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
       await loadJournals();
       onJournalsMutated();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to save session');
+      notify(err instanceof Error ? err.message : 'Failed to save session', 'error');
     } finally {
       setSaving(false);
     }
@@ -178,12 +180,24 @@ export const JournalView: React.FC<JournalViewProps> = ({
     void handleSave();
   });
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Delete this session journal?')) return;
-    await api.deleteJournal(id);
-    selectActive(null);
-    await loadJournals();
-    onJournalsMutated();
+  const handleDelete = async (journal: Journal) => {
+    const label = journal.title.trim() || `Session #${journal.session_num}`;
+    const confirmed = await confirm({
+      title: `Delete "${label}"?`,
+      message: `Session #${journal.session_num} and its wiki backlinks will be permanently removed.`,
+      confirmLabel: 'Yes, Delete',
+      cancelLabel: 'No',
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteJournal(journal.id);
+      selectActive(null);
+      await loadJournals();
+      onJournalsMutated();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to delete session', 'error');
+    }
   };
 
   if (active) {
@@ -230,7 +244,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
                 <button
                   type="button"
                   className="btn btn-icon btn-danger"
-                  onClick={() => handleDelete(active.id)}
+                  onClick={() => void handleDelete(active)}
                   title="Delete Session"
                   aria-label="Delete Session"
                 >

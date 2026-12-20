@@ -18,6 +18,7 @@ import {
 import type { EntrySummary } from '../types';
 import { htmlToMarkdown, markdownToHtml } from '../markdown';
 import { api } from '../api';
+import { useDialog } from './DialogProvider';
 
 const WikiLinkNode = Node.create({
   name: 'wikiLink',
@@ -72,6 +73,7 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
   onChange,
   onNavigateEntry,
 }) => {
+  const { notify } = useDialog();
   const [suggestQuery, setSuggestQuery] = useState<string | null>(null);
   const [suggestRange, setSuggestRange] = useState<{ from: number; to: number } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -182,7 +184,7 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
       const asset = await api.uploadAsset(worldId, file);
       editor.chain().focus().setImage({ src: asset.url, alt: file.name }).run();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Image upload failed');
+      notify(err instanceof Error ? err.message : 'Image upload failed', 'error');
     } finally {
       setUploadingImage(false);
     }

@@ -24,6 +24,7 @@ import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { JournalView } from './components/JournalView';
 import { QuickSearchModal } from './components/QuickSearchModal';
 import { SettingsView } from './components/SettingsView';
+import { useDialog } from './components/DialogProvider';
 
 function parseLocationParams() {
   const sp = new URLSearchParams(window.location.search);
@@ -56,6 +57,7 @@ function parseLocationParams() {
 }
 
 export default function App() {
+  const { confirm } = useDialog();
   const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
     profile: DEFAULT_PROFILE,
     appearance: loadCachedAppearance(),
@@ -128,10 +130,16 @@ export default function App() {
       .catch(() => setAuth({ authenticated: false, auth_disabled: false }));
   }, []);
 
-  const confirmDiscardUnsaved = useCallback(() => {
+  const confirmDiscardUnsaved = useCallback(async () => {
     if (!entryDirtyRef.current) return true;
-    return confirm('You have unsaved changes. Discard them and continue?');
-  }, []);
+    return confirm({
+      title: 'Discard unsaved changes?',
+      message: 'Your edits to the current entry have not been saved yet.',
+      confirmLabel: 'Yes, Discard',
+      cancelLabel: 'No',
+      danger: true,
+    });
+  }, [confirm]);
 
   const handleEntryDirtyChange = useCallback((dirty: boolean) => {
     entryDirtyRef.current = dirty;
@@ -294,21 +302,21 @@ export default function App() {
     setAppSettings((prev) => ({ ...prev, appearance: nextAppearance }));
   };
 
-  const handleSelectWorld = (worldId: string) => {
-    if (worldId === activeWorldId || !confirmDiscardUnsaved()) return;
+  const handleSelectWorld = async (worldId: string) => {
+    if (worldId === activeWorldId || !(await confirmDiscardUnsaved())) return;
     setActiveWorldId(worldId);
     setSelectedEntryId(null);
     setSelectedJournalId(null);
   };
 
-  const handleSelectSection = (nextSection: SectionMode) => {
+  const handleSelectSection = async (nextSection: SectionMode) => {
     const leavingEditor = (section === 'wiki' || section === 'maps') && nextSection !== 'wiki' && nextSection !== 'maps';
-    if (leavingEditor && !confirmDiscardUnsaved()) return;
+    if (leavingEditor && !(await confirmDiscardUnsaved())) return;
     setSection(nextSection);
   };
 
   const handleCreateEntry = async (parentId: string | null) => {
-    if (!activeWorldId || !confirmDiscardUnsaved()) return;
+    if (!activeWorldId || !(await confirmDiscardUnsaved())) return;
     const created = await api.createEntry(activeWorldId, {
       parent_id: parentId,
       title: 'Untitled Entry',
@@ -321,30 +329,30 @@ export default function App() {
   };
 
   const navigateToEntry = useCallback(
-    (entryId: string) => {
-      if (entryId !== selectedEntryId && !confirmDiscardUnsaved()) return;
+    async (entryId: string) => {
+      if (entryId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
       setSection('wiki');
       setSelectedEntryId(entryId);
     },
     [selectedEntryId, confirmDiscardUnsaved]
   );
 
-  const handleSelectEntry = (entryId: string) => {
-    if (entryId !== selectedEntryId && !confirmDiscardUnsaved()) return;
+  const handleSelectEntry = async (entryId: string) => {
+    if (entryId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
     setSelectedEntryId(entryId);
   };
 
-  const handleGoHome = () => {
+  const handleGoHome = async () => {
     const rootEntry = entries.find((e) => !e.parent_id) || entries[0] || null;
     const nextId = rootEntry?.id || null;
-    if (nextId !== selectedEntryId && !confirmDiscardUnsaved()) return;
+    if (nextId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
     setSection('wiki');
     setSelectedEntryId(nextId);
   };
 
   const openJournal = useCallback(
-    (journalId: string) => {
-      if ((section === 'wiki' || section === 'maps') && !confirmDiscardUnsaved()) return;
+    async (journalId: string) => {
+      if ((section === 'wiki' || section === 'maps') && !(await confirmDiscardUnsaved())) return;
       setSection('journals');
       setSelectedJournalId(journalId);
     },
@@ -392,8 +400,8 @@ export default function App() {
           profile={appSettings.profile}
           onSelectSection={handleSelectSection}
           onSelectEntry={handleSelectEntry}
-          onSelectJournal={(id) => {
-            if ((section === 'wiki' || section === 'maps') && !confirmDiscardUnsaved()) return;
+          onSelectJournal={async (id) => {
+            if ((section === 'wiki' || section === 'maps') && !(await confirmDiscardUnsaved())) return;
             setSection('journals');
             setSelectedJournalId(id);
           }}

@@ -78,6 +78,7 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
 
   const ownMap = entry.map_asset || null;
   const pinnedMap = !ownMap && context?.applicable_map ? context.applicable_map : null;
+  const activePinCount = ownMap ? entryPins.length : pinnedMap ? pinnedMap.pins.length : 0;
 
   return (
     <div className="entry-side-panel">
@@ -92,8 +93,8 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
             onClick={() => onChangeTab('map')}
           >
             <MapIcon size={13} /> Map
-            {ownMap && entryPins.length > 0 && (
-              <span style={{ fontSize: 11, opacity: 0.75 }}>({entryPins.length})</span>
+            {activePinCount > 0 && (
+              <span style={{ fontSize: 11, opacity: 0.75 }}>({activePinCount})</span>
             )}
           </button>
           <button
@@ -165,7 +166,7 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
               pins={pinnedMap.pins}
               entries={entries}
               focusedPinId={pinnedMap.focused_pin_id}
-              editable={false}
+              editable={true}
               fullHeight={true}
               headerActions={
                 <button
@@ -179,6 +180,7 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
                 </button>
               }
               onPinsChanged={onPinsChanged}
+              onEntryCreated={onEntryCreated}
               onNavigateEntry={onNavigateEntry}
             />
           ) : (

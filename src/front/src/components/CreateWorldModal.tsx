@@ -12,17 +12,19 @@ export const CreateWorldModal: React.FC<CreateWorldModalProps> = ({ onClose, onC
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [creating, setCreating] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || creating) return;
     setCreating(true);
+    setError('');
     try {
       const world = await api.createWorld(name.trim(), description.trim());
       await onCreated(world);
       onClose();
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to create world');
+      setError(err instanceof Error ? err.message : 'Failed to create world');
     } finally {
       setCreating(false);
     }
@@ -64,6 +66,7 @@ export const CreateWorldModal: React.FC<CreateWorldModalProps> = ({ onClose, onC
               placeholder="High-level theme or premise..."
             />
           </div>
+          {error && <div className="settings-error">{error}</div>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button type="button" className="btn" onClick={onClose} disabled={creating}>
               Cancel

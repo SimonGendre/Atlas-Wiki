@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, KeyRound, LogOut, Save } from 'lucide-react';
 import type { AppSettings } from '../../types';
 import { api } from '../../api';
+import { useDialog } from '../DialogProvider';
 
 interface SecuritySettingsTabProps {
   settings: AppSettings;
@@ -14,6 +15,7 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
   onSettingsSaved,
   onLoggedOut,
 }) => {
+  const { confirm } = useDialog();
   const [sessionTTLDays, setSessionTTLDays] = useState<number>(settings.security.session_ttl_days || 7);
   const [savingTTL, setSavingTTL] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -71,10 +73,16 @@ export const SecuritySettingsTab: React.FC<SecuritySettingsTabProps> = ({
   };
 
   const handleRevokeSessions = async (keepCurrent: boolean) => {
-    const prompt = keepCurrent
-      ? 'Invalidate all other browser sessions while keeping this browser signed in?'
-      : 'Invalidate every active session and sign out immediately?';
-    if (!confirm(prompt)) return;
+    const confirmed = await confirm({
+      title: keepCurrent ? 'Revoke all other sessions?' : 'Sign out everywhere?',
+      message: keepCurrent
+        ? 'All other browser sessions will be invalidated while keeping this browser signed in.'
+        : 'Every active session will be invalidated and you will be signed out immediately.',
+      confirmLabel: keepCurrent ? 'Yes, Revoke' : 'Yes, Sign Out',
+      cancelLabel: 'No',
+      danger: !keepCurrent,
+    });
+    if (!confirmed) return;
 
     setRevokingSessions(true);
     setSecurityNotice('');
