@@ -4,6 +4,8 @@ p5 Make the UI phone / vertical screen friendly mostly for quick entry checking 
     journals can work well on smartphones
 p5 make a player view, same for everyone, displays a map. Admin controls panning and zoom. Everyone can make pins (temporary ones)
 
+p3 don't make entries editable by default. add an edit button then "done" to save
+
 Human todos:
 Read the codebase and change what Antigravity did that I don't like (architecture level) 
 Un-AI the front-end. Current version works well, but feels too much AI 
