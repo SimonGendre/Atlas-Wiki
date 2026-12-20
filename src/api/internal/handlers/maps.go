@@ -313,22 +313,15 @@ func (s *Server) fetchAsset(id string) (*models.Asset, error) {
 }
 
 func (s *Server) fetchPin(id string) (*models.MapPin, error) {
-	var p models.MapPin
-	var targetID sql.NullString
-	err := s.DB.QueryRow(`
+	p, err := scanMapPin(s.DB.QueryRow(`
 		SELECT id, world_id, map_entry_id, target_entry_id, label, x, y, category, color, icon, visibility, created_at
 		FROM map_pins WHERE id = ?
-	`, id).Scan(
-		&p.ID, &p.WorldID, &p.MapEntryID, &targetID, &p.Label, &p.X, &p.Y,
-		&p.Category, &p.Color, &p.Icon, &p.Visibility, &p.CreatedAt,
-	)
+	`, id))
 	if err != nil {
 		return nil, err
 	}
-	if targetID.Valid {
-		v := targetID.String
-		p.TargetEntryID = &v
-		p.TargetEntry = s.fetchEntrySummary(v)
+	if p.TargetEntryID != nil {
+		p.TargetEntry = s.fetchEntrySummary(*p.TargetEntryID)
 	}
 	return &p, nil
 }
@@ -347,17 +340,9 @@ func (s *Server) fetchPinsForMapEntry(mapEntryID string) []models.MapPin {
 
 	pins := make([]models.MapPin, 0)
 	for rows.Next() {
-		var p models.MapPin
-		var targetID sql.NullString
-		if err := rows.Scan(
-			&p.ID, &p.WorldID, &p.MapEntryID, &targetID, &p.Label, &p.X, &p.Y,
-			&p.Category, &p.Color, &p.Icon, &p.Visibility, &p.CreatedAt,
-		); err != nil {
+		p, err := scanMapPin(rows)
+		if err != nil {
 			continue
-		}
-		if targetID.Valid {
-			v := targetID.String
-			p.TargetEntryID = &v
 		}
 		pins = append(pins, p)
 	}
@@ -370,26 +355,13 @@ func (s *Server) fetchPinsForMapEntry(mapEntryID string) []models.MapPin {
 }
 
 func (s *Server) fetchEntrySummary(id string) *models.EntrySummary {
-	var e models.EntrySummary
-	var parentID, mapAssetID sql.NullString
-	var contentMD string
-	err := s.DB.QueryRow(`
+	e, err := scanEntrySummary(s.DB.QueryRow(`
 		SELECT id, world_id, parent_id, sort_order, title, kind, map_asset_id, visibility, content_md, updated_at
 		FROM entries WHERE id = ?
-	`, id).Scan(&e.ID, &e.WorldID, &parentID, &e.SortOrder, &e.Title, &e.Kind, &mapAssetID, &e.Visibility, &contentMD, &e.UpdatedAt)
+	`, id))
 	if err != nil {
 		return nil
 	}
-	if parentID.Valid {
-		v := parentID.String
-		e.ParentID = &v
-	}
-	if mapAssetID.Valid {
-		v := mapAssetID.String
-		e.MapAssetID = &v
-		e.HasMap = true
-	}
-	e.Excerpt = models.MakeExcerpt(contentMD, 140)
 	return &e
 }
 
@@ -486,7 +458,7 @@ func detectImageDimensions(data []byte, mimeType string) (int, int) {
 			return w, h
 		}
 	}
-	if strings.Contains(mimeType, "svg") || bytes.Contains(bytes.ToLower(data[:minInt(len(data), 512)]), []byte("<svg")) {
+	if strings.Contains(mimeType, "svg") || bytes.Contains(bytes.ToLower(data[:min(len(data), 512)]), []byte("<svg")) {
 		if w, h := parseSVGDimensions(data); w > 0 && h > 0 {
 			return w, h
 		}
@@ -524,7 +496,7 @@ func parseWebPDimensions(b []byte) (int, int) {
 var svgViewBoxRe = regexp.MustCompile(`viewBox=["'][\s]*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)[\s]*["']`)
 
 func parseSVGDimensions(b []byte) (int, int) {
-	head := string(b[:minInt(len(b), 2048)])
+	head := string(b[:min(len(b), 2048)])
 	if m := svgViewBoxRe.FindStringSubmatch(head); len(m) == 3 {
 		w, err1 := strconv.ParseFloat(m[1], 64)
 		h, err2 := strconv.ParseFloat(m[2], 64)
@@ -543,11 +515,4 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

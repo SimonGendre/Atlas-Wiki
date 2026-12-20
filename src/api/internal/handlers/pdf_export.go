@@ -478,7 +478,7 @@ func (s *Server) renderMarkdownToPDF(
 					if pdf.GetY() > 205 {
 						pdf.AddPage()
 					}
-					if s.embedAssetImage(pdf, asset, 155, 95) {
+					if _, ok := s.embedAssetImageRect(pdf, asset, 155, 95); ok {
 						pdf.Ln(3)
 					}
 				}
@@ -609,11 +609,6 @@ type pdfImageRect struct {
 	y float64
 	w float64
 	h float64
-}
-
-func (s *Server) embedAssetImage(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH float64) bool {
-	_, ok := s.embedAssetImageRect(pdf, asset, maxW, maxH)
-	return ok
 }
 
 func (s *Server) embedAssetImageRect(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH float64) (pdfImageRect, bool) {

@@ -106,7 +106,7 @@ func (s *Server) buildSettingsResponse() AppSettingsResponse {
 		Appearance: AppearanceSettings{
 			ThemeMode:     sanitizeEnum(raw["appearance.theme_mode"], "light", "light", "dark"),
 			ThemePreset:   sanitizeEnum(raw["appearance.theme_preset"], "default", "default", "sepia", "forest", "midnight", "custom"),
-			CustomAccent:  sanitizeHex(raw["appearance.custom_accent"], "#3b5bdb"),
+			CustomAccent:  sanitizeOptionalHex(raw["appearance.custom_accent"]),
 			CustomBg:      sanitizeOptionalHex(raw["appearance.custom_bg"]),
 			CustomSurface: sanitizeOptionalHex(raw["appearance.custom_surface"]),
 			CustomText:    sanitizeOptionalHex(raw["appearance.custom_text"]),
@@ -208,7 +208,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if body.Appearance.CustomAccent != nil {
-			if !save("appearance.custom_accent", sanitizeHex(*body.Appearance.CustomAccent, "#3b5bdb")) {
+			if !save("appearance.custom_accent", sanitizeOptionalHex(*body.Appearance.CustomAccent)) {
 				return
 			}
 		}

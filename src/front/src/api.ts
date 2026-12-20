@@ -126,7 +126,6 @@ export const api = {
       visibility?: Visibility;
     }
   ) => request<Journal>(`/api/v1/worlds/${worldId}/journals`, jsonInit('POST', payload)),
-  getJournal: (id: string) => request<Journal>(`/api/v1/journals/${id}`),
   updateJournal: (
     id: string,
     patch: Partial<{
@@ -192,9 +191,11 @@ export const api = {
   deletePin: (pinId: string) =>
     request<{ deleted: boolean }>(`/api/v1/pins/${pinId}`, { method: 'DELETE' }),
 
-  // Search & PDF export URLs
+  // Search & Export URLs
   searchWorld: (worldId: string, q: string) =>
     request<SearchResult[]>(`/api/v1/worlds/${worldId}/search?q=${encodeURIComponent(q)}`),
+  worldExportZipUrl: (worldId: string) =>
+    `/api/v1/worlds/${encodeURIComponent(worldId)}/export.zip`,
   entryPdfUrl: (entryId: string) =>
     `/api/v1/entries/${encodeURIComponent(entryId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
   journalPdfUrl: (journalId: string) =>

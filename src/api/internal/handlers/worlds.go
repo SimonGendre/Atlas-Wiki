@@ -50,12 +50,7 @@ func (s *Server) createWorld(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := models.NewID()
-	baseSlug := models.Slugify(name)
-	slug := baseSlug
-	var exists int
-	if err := s.DB.QueryRow(`SELECT COUNT(1) FROM worlds WHERE slug = ?`, slug).Scan(&exists); err == nil && exists > 0 {
-		slug = baseSlug + "-" + id[:6]
-	}
+	slug := s.uniqueWorldSlug(name, id)
 
 	now := models.NowISO()
 	world := models.World{
@@ -199,4 +194,18 @@ func (s *Server) deleteWorld(w http.ResponseWriter, r *http.Request) {
 
 	s.audit("world.delete", "Deleted world", "world_id", id, "name", worldName)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) uniqueWorldSlug(name, worldID string) string {
+	baseSlug := models.Slugify(name)
+	slug := baseSlug
+	var exists int
+	if err := s.DB.QueryRow(`SELECT COUNT(1) FROM worlds WHERE slug = ?`, slug).Scan(&exists); err == nil && exists > 0 {
+		suffix := worldID
+		if len(suffix) > 6 {
+			suffix = suffix[:6]
+		}
+		slug = baseSlug + "-" + suffix
+	}
+	return slug
 }

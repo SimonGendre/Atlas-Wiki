@@ -20,7 +20,7 @@ export const DEFAULT_PROFILE: ProfileSettings = {
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme_mode: 'light',
   theme_preset: 'default',
-  custom_accent: '#3b5bdb',
+  custom_accent: '',
   custom_bg: '',
   custom_surface: '',
   custom_text: '',
@@ -293,11 +293,17 @@ export function applyAppearanceToDocument(appearance: AppearanceSettings): void 
     textMuted = mixHex(text, bg, 0.42);
   }
 
+  const presetMeta = THEME_PRESET_META[presetKey];
+  const rawCustomAccent = (appearance.custom_accent || '').trim().toLowerCase();
+  const matchesPresetDefault =
+    presetKey !== 'custom' &&
+    (rawCustomAccent === '' ||
+      rawCustomAccent === presetMeta.light.accent.toLowerCase() ||
+      rawCustomAccent === presetMeta.dark.accent.toLowerCase());
+
   const accent =
-    presetKey === 'custom' || appearance.custom_accent !== DEFAULT_APPEARANCE.custom_accent
-      ? hexToRgb(appearance.custom_accent)
-        ? appearance.custom_accent
-        : basePalette.accent
+    !matchesPresetDefault && hexToRgb(appearance.custom_accent)
+      ? appearance.custom_accent
       : basePalette.accent;
 
   root.style.setProperty('--bg', bg);

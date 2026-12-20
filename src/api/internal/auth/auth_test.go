@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"worldbuilding-app/api/internal/config"
 )
 
 func TestClientIPHonorsForwardedHeaders(t *testing.T) {
@@ -32,5 +35,23 @@ func TestClientIPHonorsForwardedHeaders(t *testing.T) {
 	req4.Header.Set("X-Forwarded-For", "not-an-ip, 2001:db8::1")
 	if got := ClientIP(req4); got != "2001:db8::1" {
 		t.Fatalf("ClientIP(skip invalid, IPv6) = %q, want 2001:db8::1", got)
+	}
+}
+
+func TestHandleLoginInvalidJSONReturnsJSONContentType(t *testing.T) {
+	mgr := NewManager(nil, config.Config{
+		AdminPassword: "secret",
+		SessionSecret: "test-secret",
+	}, nil)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString("{bad-json"))
+	rec := httptest.NewRecorder()
+	mgr.HandleLogin(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("HandleLogin(invalid json) status = %d, want 400", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Fatalf("HandleLogin(invalid json) Content-Type = %q, want application/json", ct)
 	}
 }

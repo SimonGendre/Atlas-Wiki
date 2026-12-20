@@ -92,7 +92,6 @@ button:disabled {
 }
 
 .topbar-left,
-.topbar-center,
 .topbar-right {
   display: flex;
   align-items: center;
@@ -487,36 +486,6 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.sidebar-stats-strip {
-  margin-top: auto;
-  padding-top: 16px;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.sidebar-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 6px;
-  border-radius: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-}
-
-.sidebar-stat strong {
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.1;
-}
-
-.sidebar-stat span {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 .tree-row:hover {
   background: var(--bg-hover);
 }
@@ -629,13 +598,6 @@ button:disabled {
   border-bottom: 1px solid var(--border);
   background: var(--bg-elev);
   flex-shrink: 0;
-}
-
-.global-map-panel-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .global-map-empty {
@@ -805,20 +767,6 @@ button:disabled {
   font-size: clamp(12px, 0.8vw, 13px);
 }
 
-.global-split-grid {
-  display: grid;
-  grid-template-columns: minmax(340px, 1fr) minmax(360px, 1fr);
-  gap: 16px;
-  align-items: start;
-  flex: 1;
-  min-height: 0;
-}
-
-.global-split-map {
-  position: sticky;
-  top: 0;
-}
-
 /* Tiptap Editor — Borderless document canvas */
 .tiptap-shell {
   position: relative;
@@ -877,8 +825,7 @@ button:disabled {
   max-width: 100%;
 }
 
-.ProseMirror pre,
-.reading-body pre {
+.ProseMirror pre {
   overflow-x: auto;
   max-width: 100%;
   padding: 12px 16px;
@@ -892,17 +839,13 @@ button:disabled {
 
 .ProseMirror h1,
 .ProseMirror h2,
-.ProseMirror h3,
-.reading-body h1,
-.reading-body h2,
-.reading-body h3 {
+.ProseMirror h3 {
   font-family: var(--font-serif);
   margin: 1.15em 0 0.45em;
   line-height: 1.25;
 }
 
-.ProseMirror blockquote,
-.reading-body blockquote {
+.ProseMirror blockquote {
   border-left: 3px solid var(--accent);
   margin: 1em 0;
   padding: 6px 16px;
@@ -911,8 +854,7 @@ button:disabled {
   border-radius: 0 6px 6px 0;
 }
 
-.ProseMirror img,
-.reading-body img {
+.ProseMirror img {
   max-width: 100%;
   border-radius: 8px;
   margin: 14px 0;
@@ -1061,19 +1003,6 @@ button:disabled {
   text-decoration: underline;
 }
 
-.reading-body {
-  font-family: var(--font-serif);
-  font-size: clamp(16.5px, 1.05vw, 19px);
-  line-height: 1.78;
-  overflow-wrap: break-word;
-  word-break: normal;
-  white-space: normal;
-  max-width: 100%;
-}
-
-.reading-body p,
-.reading-body li,
-.reading-body blockquote,
 .ProseMirror p,
 .ProseMirror li,
 .ProseMirror blockquote {
@@ -1084,10 +1013,6 @@ button:disabled {
   hyphens: auto;
 }
 
-.reading-body h1,
-.reading-body h2,
-.reading-body h3,
-.reading-body pre,
 .ProseMirror h1,
 .ProseMirror h2,
 .ProseMirror h3,
@@ -1168,15 +1093,6 @@ button:disabled {
   box-shadow: var(--shadow-sm);
 }
 
-.card-title {
-  margin: 0 0 12px;
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-}
-
 .related-list {
   display: flex;
   flex-direction: column;
@@ -1222,20 +1138,6 @@ button:disabled {
 }
 
 /* Interactive Map */
-.map-section {
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.map-section.map-section-fill {
-  flex: 1;
-  min-height: clamp(500px, 68vh, 840px);
-}
-
 .map-header {
   display: flex;
   flex-wrap: wrap;
@@ -1610,39 +1512,6 @@ button:disabled {
   font-family: var(--font-serif);
   font-size: clamp(24px, 2vw, 32px);
   letter-spacing: -0.02em;
-}
-
-.settings-tabs {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 10px;
-  margin-bottom: 20px;
-}
-
-.settings-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  padding: 7px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.settings-tab:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.settings-tab.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: var(--border);
 }
 
 .settings-stack {

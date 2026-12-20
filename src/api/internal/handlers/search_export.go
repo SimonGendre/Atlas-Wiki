@@ -294,26 +294,28 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.audit("world.backup", "Exported world backup ZIP", "world_id", worldID, "slug", world.Slug)
-
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-export.zip"`, world.Slug))
-
-	zw := zip.NewWriter(w)
-	defer zw.Close()
-
-	// Load all entries
+	// Read all database rows and close cursors before streaming ZIP data over the network
+	// so the single SQLite connection is never held open by slow clients.
 	type entryRow struct {
 		id, title, kind, content, props, visibility, createdAt, updatedAt string
 		sortOrder                                                         int
 		parentID, mapAssetID                                              sql.NullString
 	}
+	type journalRow struct {
+		id, title, realDate, inWorldDate, content, visibility string
+		num                                                   int
+	}
+	type assetRow struct {
+		id, filename string
+	}
+
 	rows, err := s.DB.Query(`
 		SELECT id, parent_id, sort_order, title, kind, content_md, properties, map_asset_id, visibility, created_at, updated_at
 		FROM entries WHERE world_id = ?
 		ORDER BY sort_order ASC, title COLLATE NOCASE ASC
 	`, worldID)
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	entriesByID := make(map[string]entryRow)
@@ -330,6 +332,55 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
+
+	journals := make([]journalRow, 0)
+	if jRows, err := s.DB.Query(`
+		SELECT id, session_num, title, real_date, in_world_date, content_md, visibility
+		FROM journals WHERE world_id = ?
+		ORDER BY session_num ASC
+	`, worldID); err == nil {
+		for jRows.Next() {
+			var j journalRow
+			if err := jRows.Scan(&j.id, &j.num, &j.title, &j.realDate, &j.inWorldDate, &j.content, &j.visibility); err == nil {
+				journals = append(journals, j)
+			}
+		}
+		jRows.Close()
+	}
+
+	assets := make([]assetRow, 0)
+	assetFilenames := make(map[string]string)
+	if aRows, err := s.DB.Query(`SELECT id, filename FROM assets WHERE world_id = ?`, worldID); err == nil {
+		for aRows.Next() {
+			var a assetRow
+			if err := aRows.Scan(&a.id, &a.filename); err == nil {
+				assets = append(assets, a)
+				assetFilenames[a.id] = a.filename
+			}
+		}
+		aRows.Close()
+	}
+
+	exportMaps := make([]exportedMapRecord, 0)
+	for _, e := range orderedEntries {
+		if !e.mapAssetID.Valid {
+			continue
+		}
+		exportMaps = append(exportMaps, exportedMapRecord{
+			EntryID:    e.id,
+			EntryTitle: e.title,
+			AssetFile:  "assets/" + assetFilenames[e.mapAssetID.String],
+			Pins:       s.fetchPinsForMapEntry(e.id),
+		})
+	}
+
+	s.audit("world.backup", "Exported world backup ZIP", "world_id", worldID, "slug", world.Slug)
+
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-export.zip"`, world.Slug))
+
+	zw := zip.NewWriter(w)
+	defer zw.Close()
 
 	// world.json metadata for lossless re-import
 	if wf, err := zw.Create("world.json"); err == nil {
@@ -414,84 +465,42 @@ func (s *Server) exportWorldZip(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Journals
-	jRows, err := s.DB.Query(`
-		SELECT id, session_num, title, real_date, in_world_date, content_md, visibility
-		FROM journals WHERE world_id = ?
-		ORDER BY session_num ASC
-	`, worldID)
-	if err == nil {
-		for jRows.Next() {
-			var id, title, realDate, inWorldDate, content, visibility string
-			var num int
-			if err := jRows.Scan(&id, &num, &title, &realDate, &inWorldDate, &content, &visibility); err != nil {
-				continue
-			}
-			name := fmt.Sprintf("journals/%03d-%s.md", num, sanitizeFileName(title))
-			f, err := zw.Create(name)
-			if err != nil {
-				continue
-			}
-			var sb strings.Builder
-			sb.WriteString("---\n")
-			sb.WriteString(fmt.Sprintf("session: %d\n", num))
-			sb.WriteString(fmt.Sprintf("title: %q\n", title))
-			sb.WriteString(fmt.Sprintf("real_date: %s\n", realDate))
-			if inWorldDate != "" {
-				sb.WriteString(fmt.Sprintf("in_world_date: %q\n", inWorldDate))
-			}
-			sb.WriteString(fmt.Sprintf("visibility: %s\n", visibility))
-			sb.WriteString("---\n\n")
-			sb.WriteString(rewriteLinks(content))
-			sb.WriteString("\n")
-			_, _ = io.WriteString(f, sb.String())
+	for _, j := range journals {
+		name := fmt.Sprintf("journals/%03d-%s.md", j.num, sanitizeFileName(j.title))
+		f, err := zw.Create(name)
+		if err != nil {
+			continue
 		}
-		jRows.Close()
+		var sb strings.Builder
+		sb.WriteString("---\n")
+		sb.WriteString(fmt.Sprintf("session: %d\n", j.num))
+		sb.WriteString(fmt.Sprintf("title: %q\n", j.title))
+		sb.WriteString(fmt.Sprintf("real_date: %s\n", j.realDate))
+		if j.inWorldDate != "" {
+			sb.WriteString(fmt.Sprintf("in_world_date: %q\n", j.inWorldDate))
+		}
+		sb.WriteString(fmt.Sprintf("visibility: %s\n", j.visibility))
+		sb.WriteString("---\n\n")
+		sb.WriteString(rewriteLinks(j.content))
+		sb.WriteString("\n")
+		_, _ = io.WriteString(f, sb.String())
 	}
 
 	// Assets
-	aRows, err := s.DB.Query(`SELECT id, filename, mime_type, width, height FROM assets WHERE world_id = ?`, worldID)
-	assetFilenames := make(map[string]string)
-	if err == nil {
-		for aRows.Next() {
-			var id, filename, mimeType string
-			var width, height int
-			if err := aRows.Scan(&id, &filename, &mimeType, &width, &height); err != nil {
-				continue
-			}
-			assetFilenames[id] = filename
-			diskPath := filepath.Join(s.Cfg.DataDir, "uploads", worldID, filename)
-			src, err := os.Open(diskPath)
-			if err != nil {
-				continue
-			}
-			dst, err := zw.Create("assets/" + filename)
-			if err == nil {
-				_, _ = io.Copy(dst, src)
-			}
-			_ = src.Close()
+	for _, a := range assets {
+		diskPath := filepath.Join(s.Cfg.DataDir, "uploads", worldID, a.filename)
+		src, err := os.Open(diskPath)
+		if err != nil {
+			continue
 		}
-		aRows.Close()
+		dst, err := zw.Create("assets/" + a.filename)
+		if err == nil {
+			_, _ = io.Copy(dst, src)
+		}
+		_ = src.Close()
 	}
 
 	// maps.json
-	type exportMap struct {
-		EntryID    string          `json:"entry_id"`
-		EntryTitle string          `json:"entry_title"`
-		AssetFile  string          `json:"asset_file"`
-		Pins       []models.MapPin `json:"pins"`
-	}
-	exportMaps := make([]exportMap, 0)
-	for _, e := range orderedEntries {
-		if !e.mapAssetID.Valid {
-			continue
-		}
-		exportMaps = append(exportMaps, exportMap{
-			EntryID:    e.id,
-			EntryTitle: e.title,
-			AssetFile:  "assets/" + assetFilenames[e.mapAssetID.String],
-			Pins:       s.fetchPinsForMapEntry(e.id),
-		})
-	}
 	if f, err := zw.Create("maps.json"); err == nil {
 		enc := json.NewEncoder(f)
 		enc.SetIndent("", "  ")

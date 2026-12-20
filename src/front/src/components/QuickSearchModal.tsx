@@ -24,6 +24,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -36,21 +37,35 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
+      requestIdRef.current += 1;
       setResults([]);
+      setLoading(false);
       return;
     }
+
+    let cancelled = false;
+    const reqId = ++requestIdRef.current;
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
         const res = await api.searchWorld(worldId, trimmed);
-        setResults(res);
+        if (!cancelled && reqId === requestIdRef.current) {
+          setResults(res);
+        }
       } catch {
-        setResults([]);
+        if (!cancelled && reqId === requestIdRef.current) {
+          setResults([]);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled && reqId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [worldId, query]);
 
   const insertPropertyFilter = (key: string) => {

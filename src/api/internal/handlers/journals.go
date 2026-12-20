@@ -30,11 +30,8 @@ func (s *Server) listJournals(w http.ResponseWriter, r *http.Request) {
 
 	list := make([]models.Journal, 0)
 	for rows.Next() {
-		var j models.Journal
-		if err := rows.Scan(
-			&j.ID, &j.WorldID, &j.SessionNum, &j.Title, &j.RealDate,
-			&j.InWorldDate, &j.ContentMD, &j.Visibility, &j.CreatedAt, &j.UpdatedAt,
-		); err != nil {
+		j, err := scanJournal(rows)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -251,14 +248,10 @@ func (s *Server) deleteJournal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fetchJournal(id string) (*models.Journal, error) {
-	var j models.Journal
-	err := s.DB.QueryRow(`
+	j, err := scanJournal(s.DB.QueryRow(`
 		SELECT id, world_id, session_num, title, real_date, in_world_date, content_md, visibility, created_at, updated_at
 		FROM journals WHERE id = ?
-	`, id).Scan(
-		&j.ID, &j.WorldID, &j.SessionNum, &j.Title, &j.RealDate,
-		&j.InWorldDate, &j.ContentMD, &j.Visibility, &j.CreatedAt, &j.UpdatedAt,
-	)
+	`, id))
 	if err != nil {
 		return nil, err
 	}

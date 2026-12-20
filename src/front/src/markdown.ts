@@ -1,3 +1,5 @@
+const WIKILINK_TOKEN_RE = /\[\[entry:([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]\]/g;
+
 function normalizeWrappingSpaces(text: string): string {
   // Replace non-breaking spaces (often introduced by pasting from rich text / contenteditable)
   // with regular breakable spaces so paragraphs wrap cleanly at word boundaries.
@@ -23,7 +25,7 @@ function renderInlineMarkdown(text: string, titleLookup?: Record<string, string>
 
   // Wikilinks: [[entry:<id>|Label]] or [[entry:<id>]]
   out = out.replace(
-    /\[\[entry:([a-zA-Z0-9_-]+)(?:\|([^\]]*))?\]\]/g,
+    WIKILINK_TOKEN_RE,
     (_m, id: string, rawLabel?: string) => {
       const label = (rawLabel && rawLabel.trim()) || titleLookup?.[id] || id;
       return `<span data-wikilink-id="${id}" data-wikilink-label="${escapeHtml(label)}" class="wikilink-chip">${escapeHtml(label)}</span>`;
@@ -273,4 +275,36 @@ export function htmlToMarkdown(html: string): string {
   }
 
   return blocks.join('\n\n');
+}
+
+/**
+ * Extracts unique referenced entry IDs from `[[entry:<id>|Label]]` tokens in order of appearance.
+ */
+export function extractWikilinkIds(md: string): string[] {
+  if (!md) return [];
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const match of md.matchAll(WIKILINK_TOKEN_RE)) {
+    const id = match[1];
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Strips wikilink tokens and Markdown syntax into a clean plain-text excerpt.
+ */
+export function stripMarkdownExcerpt(md: string, maxLength = 220): string {
+  if (!md) return '';
+  const cleaned = normalizeWrappingSpaces(md)
+    .replace(WIKILINK_TOKEN_RE, (_m, id: string, rawLabel?: string) => (rawLabel && rawLabel.trim()) || id)
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/[#*_`>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length <= maxLength) return cleaned;
+  return cleaned.slice(0, maxLength).trimEnd() + '...';
 }

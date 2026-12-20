@@ -136,12 +136,6 @@ func (s *Server) importWorldZip(w http.ResponseWriter, r *http.Request) {
 		visibility  string
 		contentMD   string
 	}
-	type exportedMapRecord struct {
-		EntryID    string          `json:"entry_id"`
-		EntryTitle string          `json:"entry_title"`
-		AssetFile  string          `json:"asset_file"`
-		Pins       []models.MapPin `json:"pins"`
-	}
 
 	assetsList := make([]parsedAsset, 0)
 	entriesList := make([]parsedEntry, 0)
@@ -310,12 +304,7 @@ func (s *Server) importWorldZip(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newWorldID := models.NewID()
-	baseSlug := models.Slugify(worldName)
-	slug := baseSlug
-	var slugExists int
-	if err := s.DB.QueryRow(`SELECT COUNT(1) FROM worlds WHERE slug = ?`, slug).Scan(&slugExists); err == nil && slugExists > 0 {
-		slug = baseSlug + "-" + newWorldID[:6]
-	}
+	slug := s.uniqueWorldSlug(worldName, newWorldID)
 
 	now := models.NowISO()
 	world := models.World{

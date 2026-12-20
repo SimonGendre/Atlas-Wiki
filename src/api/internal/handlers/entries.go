@@ -25,23 +25,11 @@ func (s *Server) getWorldTree(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]models.EntrySummary, 0)
 	for rows.Next() {
-		var e models.EntrySummary
-		var parentID, mapAssetID sql.NullString
-		var contentMD string
-		if err := rows.Scan(&e.ID, &e.WorldID, &parentID, &e.SortOrder, &e.Title, &e.Kind, &mapAssetID, &e.Visibility, &contentMD, &e.UpdatedAt); err != nil {
+		e, err := scanEntrySummary(rows)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		if parentID.Valid {
-			v := parentID.String
-			e.ParentID = &v
-		}
-		if mapAssetID.Valid {
-			v := mapAssetID.String
-			e.MapAssetID = &v
-			e.HasMap = true
-		}
-		e.Excerpt = models.MakeExcerpt(contentMD, 140)
 		items = append(items, e)
 	}
 	writeJSON(w, http.StatusOK, items)
@@ -465,22 +453,10 @@ func (s *Server) queryEntrySummaries(query string, args ...any) []models.EntrySu
 
 	out := make([]models.EntrySummary, 0)
 	for rows.Next() {
-		var e models.EntrySummary
-		var parentID, mapAssetID sql.NullString
-		var contentMD string
-		if err := rows.Scan(&e.ID, &e.WorldID, &parentID, &e.SortOrder, &e.Title, &e.Kind, &mapAssetID, &e.Visibility, &contentMD, &e.UpdatedAt); err != nil {
+		e, err := scanEntrySummary(rows)
+		if err != nil {
 			continue
 		}
-		if parentID.Valid {
-			v := parentID.String
-			e.ParentID = &v
-		}
-		if mapAssetID.Valid {
-			v := mapAssetID.String
-			e.MapAssetID = &v
-			e.HasMap = true
-		}
-		e.Excerpt = models.MakeExcerpt(contentMD, 140)
 		out = append(out, e)
 	}
 	return out

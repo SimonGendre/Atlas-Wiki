@@ -69,10 +69,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const isAutoFittingRef = useRef(false);
   const focusedPinIdRef = useRef<string | null | undefined>(focusedPinId);
   focusedPinIdRef.current = focusedPinId;
+  const onPinsChangedRef = useRef(onPinsChanged);
+  onPinsChangedRef.current = onPinsChanged;
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
 
   const [placingMode, setPlacingMode] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [selectedPin, setSelectedPin] = useState<MapPin | null>(null);
+  const selectedPinIdRef = useRef<string | null>(null);
+  selectedPinIdRef.current = selectedPin?.id ?? null;
   const [editingPin, setEditingPin] = useState(false);
   const [draftCoord, setDraftCoord] = useState<{ x: number; y: number } | null>(null);
   const [anchorPos, setAnchorPos] = useState<AnchorPos | null>(null);
@@ -194,11 +200,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
   // Keep selectedPin fresh when pins reload
   useEffect(() => {
-    if (!selectedPin) return;
-    const updated = pins.find((p) => p.id === selectedPin.id) || null;
-    setSelectedPin(updated);
-    if (!updated) setEditingPin(false);
-  }, [pins, selectedPin]);
+    setSelectedPin((prev) => {
+      if (!prev) return prev;
+      const updated = pins.find((p) => p.id === prev.id) || null;
+      if (!updated) setEditingPin(false);
+      return updated;
+    });
+  }, [pins]);
 
   // Initialize Leaflet map with CRS.Simple
   useEffect(() => {
@@ -357,29 +365,31 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           const ny = Math.max(0, Math.min(1, 1 - pos.lat / height));
           try {
             const updated = await api.updatePin(pin.id, { x: nx, y: ny });
-            if (selectedPin?.id === pin.id) {
+            if (selectedPinIdRef.current === pin.id) {
               setSelectedPin(updated);
             }
-            onPinsChanged();
+            onPinsChangedRef.current();
           } catch (err) {
             alert(err instanceof Error ? err.message : 'Failed to move pin');
-            onPinsChanged();
+            onPinsChangedRef.current();
           }
         });
       }
 
       marker.addTo(layer);
     }
+  }, [visiblePins, focusedPinId, selectedPin?.id, editable, width, height]);
 
-    if (focusedPinId) {
-      const target = pins.find((p) => p.id === focusedPinId);
-      if (target) {
-        const lat = (1 - target.y) * height;
-        const lng = target.x * width;
-        map.setView([lat, lng], Math.max(map.getZoom(), 0), { animate: true });
-      }
-    }
-  }, [visiblePins, pins, focusedPinId, selectedPin?.id, editable, width, height, onPinsChanged]);
+  // Pan camera to focusedPinId only when the focused pin or map asset changes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusedPinId) return;
+    const target = pinsRef.current.find((p) => p.id === focusedPinId);
+    if (!target) return;
+    const lat = (1 - target.y) * height;
+    const lng = target.x * width;
+    map.setView([lat, lng], Math.max(map.getZoom(), 0), { animate: true });
+  }, [focusedPinId, asset.id, width, height]);
 
   const resetView = () => {
     const map = mapRef.current;

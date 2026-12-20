@@ -29,17 +29,9 @@ import type {
   SettingsTab,
   ThemeMode,
 } from '../types';
+import { formatShortDate, getInitials } from '../utils/format';
 
 const KINDS: Array<'all' | EntryKind> = ['all', 'lore', 'location', 'character', 'objective', 'other'];
-
-function formatShortDate(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  } catch {
-    return '';
-  }
-}
 
 interface WikiTreeSidebarProps {
   entries: EntrySummary[];
@@ -169,12 +161,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
     onSelectSection('settings');
   };
 
-  const initials = (profile.display_name || 'W')
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('') || 'W';
+  const initials = getInitials(profile.display_name);
 
   const renderTree = (parentKey: string, depth: number): React.ReactNode => {
     const list = childrenMap[parentKey] || [];

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -14,13 +14,12 @@ import {
 } from 'lucide-react';
 import type { EntrySummary, Journal, Visibility } from '../types';
 import { api } from '../api';
+import { extractWikilinkIds, stripMarkdownExcerpt } from '../markdown';
+import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
-
-const WIKILINK_ID_RE = /\[\[entry:([a-zA-Z0-9_-]+)(?:\|[^\]]*)?\]\]/g;
 
 interface JournalViewProps {
   worldId: string;
-  worldName: string;
   entries: EntrySummary[];
   initialJournalId?: string | null;
   onSelectJournalId?: (journalId: string | null) => void;
@@ -42,10 +41,18 @@ export const JournalView: React.FC<JournalViewProps> = ({
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refsOpen, setRefsOpen] = useState(false);
-  const [refsPanelPct, setRefsPanelPct] = useState<number>(34);
-  const [draggingRefs, setDraggingRefs] = useState(false);
-  const stageRef = useRef<HTMLDivElement | null>(null);
   const lastAutoJournalIdRef = useRef<string | null>(null);
+  const fetchReqIdRef = useRef(0);
+  const initialJournalIdRef = useRef(initialJournalId);
+  initialJournalIdRef.current = initialJournalId;
+
+  const {
+    panelPct: refsPanelPct,
+    dragging: draggingRefs,
+    stageRef,
+    startResize: startResizeRefs,
+    resetPct: resetRefsPanelPct,
+  } = useSplitResize({ initialPct: 34, minPct: 22, maxPct: 55 });
 
   const selectActive = (j: Journal | null) => {
     setActive(j);
@@ -53,22 +60,41 @@ export const JournalView: React.FC<JournalViewProps> = ({
     onSelectJournalId?.(j ? j.id : null);
   };
 
-  const loadJournals = async (sortOrder = order) => {
-    const list = await api.listJournals(worldId, sortOrder);
-    setJournals(list);
-    if (initialJournalId) {
-      const found = list.find((j) => j.id === initialJournalId) || null;
-      setActive(found);
+  const loadJournals = useCallback(
+    async (sortOrder: 'desc' | 'asc' = order) => {
+      const reqId = ++fetchReqIdRef.current;
+      const list = await api.listJournals(worldId, sortOrder);
+      if (reqId !== fetchReqIdRef.current) return;
+      setJournals(list);
+      const targetId = initialJournalIdRef.current;
+      setActive((cur) => {
+        const desiredId = targetId || cur?.id || null;
+        if (!desiredId) return null;
+        return list.find((j) => j.id === desiredId) || null;
+      });
       setDirty(false);
-    } else {
-      setActive((cur) => (cur ? list.find((j) => j.id === cur.id) || null : null));
-    }
-  };
+    },
+    [worldId, order]
+  );
 
   useEffect(() => {
     void loadJournals(order);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worldId, order, initialJournalId]);
+  }, [loadJournals, order]);
+
+  // Sync active journal from URL/sidebar selection without re-fetching the entire list
+  useEffect(() => {
+    if (!initialJournalId) {
+      setActive((cur) => (cur ? null : cur));
+      setDirty(false);
+      return;
+    }
+    setActive((cur) => {
+      if (cur?.id === initialJournalId) return cur;
+      const found = journals.find((j) => j.id === initialJournalId) || null;
+      if (found) setDirty(false);
+      return found;
+    });
+  }, [initialJournalId, journals]);
 
   // Compute live referenced entries from saved mentions + in-editor [[entry:...]] links
   const referencedEntries = useMemo(() => {
@@ -81,15 +107,11 @@ export const JournalView: React.FC<JournalViewProps> = ({
 
     const ordered: EntrySummary[] = [];
     const seen = new Set<string>();
-    const md = active.content_md || '';
-    for (const match of md.matchAll(WIKILINK_ID_RE)) {
-      const id = match[1];
-      if (!seen.has(id)) {
-        const entry = byId.get(id);
-        if (entry) {
-          seen.add(id);
-          ordered.push(entry);
-        }
+    for (const id of extractWikilinkIds(active.content_md || '')) {
+      const entry = byId.get(id);
+      if (entry && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(entry);
       }
     }
     for (const m of active.mentions || []) {
@@ -152,17 +174,8 @@ export const JournalView: React.FC<JournalViewProps> = ({
   };
 
   // Cmd/Ctrl+S shortcut inside journal editor
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if (active && dirty && !saving) {
-          e.preventDefault();
-          void handleSave();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  useSaveShortcut(Boolean(active && dirty && !saving), () => {
+    void handleSave();
   });
 
   const handleDelete = async (id: string) => {
@@ -171,35 +184,6 @@ export const JournalView: React.FC<JournalViewProps> = ({
     selectActive(null);
     await loadJournals();
     onJournalsMutated();
-  };
-
-  const startResizeRefs = (ev: React.MouseEvent) => {
-    ev.preventDefault();
-    const stage = stageRef.current;
-    if (!stage) return;
-
-    setDraggingRefs(true);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMove = (moveEv: MouseEvent) => {
-      const rect = stage.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const rightPx = rect.right - moveEv.clientX;
-      const pct = Math.max(22, Math.min(55, (rightPx / rect.width) * 100));
-      setRefsPanelPct(pct);
-    };
-
-    const onUp = () => {
-      setDraggingRefs(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
   };
 
   if (active) {
@@ -362,7 +346,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
               aria-label="Resize journal editor and references panel"
               className={`split-resizer ${draggingRefs ? 'dragging' : ''}`}
               onMouseDown={startResizeRefs}
-              onDoubleClick={() => setRefsPanelPct(34)}
+              onDoubleClick={resetRefsPanelPct}
               title="Drag to resize • Double-click to reset"
             />
             <aside className="global-map-panel journal-refs-panel" style={{ flexBasis: `${refsPanelPct}%` }}>
@@ -455,11 +439,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
           </div>
         ) : (
           journals.map((j) => {
-            const cleanExcerpt = j.content_md
-              .replace(/\[\[entry:[^|\]]+\|([^\]]+)\]\]/g, '$1')
-              .replace(/[#*_`>]/g, '')
-              .trim()
-              .slice(0, 220);
+            const cleanExcerpt = stripMarkdownExcerpt(j.content_md, 220);
 
             return (
               <div key={j.id} className="journal-card" onClick={() => selectActive(j)}>
@@ -477,7 +457,6 @@ export const JournalView: React.FC<JournalViewProps> = ({
                 {cleanExcerpt && (
                   <p className="muted" style={{ margin: '10px 0 0', lineHeight: 1.55 }}>
                     {cleanExcerpt}
-                    {cleanExcerpt.length >= 220 ? '...' : ''}
                   </p>
                 )}
 

@@ -2,8 +2,8 @@
 FROM node:22-alpine AS frontend-builder
 WORKDIR /workspace/src/front
 
-COPY src/front/package.json ./
-RUN npm install
+COPY src/front/package.json src/front/package-lock.json ./
+RUN npm ci
 
 COPY src/front ./
 # Vite outputs directly to ../api/webdist (/workspace/src/api/webdist)
@@ -20,7 +20,6 @@ COPY src/db ./db
 COPY src/api ./api
 COPY --from=frontend-builder /workspace/src/api/webdist ./api/webdist
 
-RUN go mod tidy
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /atlas-wiki ./api/cmd/server
 
 # Stage 3: Minimal runtime image

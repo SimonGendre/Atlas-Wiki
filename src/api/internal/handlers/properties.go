@@ -63,8 +63,8 @@ func (s *Server) createPropertyKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"key": key})
 }
 
-func seedWorldPropertyKeys(tx *sql.Tx, worldID, now string) {
-	for _, k := range db.DefaultPropertyKeys {
+func insertWorldPropertyKeys(tx *sql.Tx, worldID string, keys []string, now string) {
+	for _, k := range keys {
 		norm := models.NormalizePropertyKey(k)
 		if norm == "" {
 			continue
@@ -76,15 +76,17 @@ func seedWorldPropertyKeys(tx *sql.Tx, worldID, now string) {
 	}
 }
 
+func seedWorldPropertyKeys(tx *sql.Tx, worldID, now string) {
+	insertWorldPropertyKeys(tx, worldID, db.DefaultPropertyKeys, now)
+}
+
 func registerEntryPropertyKeys(tx *sql.Tx, worldID string, props map[string]string, now string) {
-	for k := range props {
-		norm := models.NormalizePropertyKey(k)
-		if norm == "" {
-			continue
-		}
-		_, _ = tx.Exec(
-			`INSERT OR IGNORE INTO world_property_keys (world_id, key_name, created_at) VALUES (?, ?, ?)`,
-			worldID, norm, now,
-		)
+	if len(props) == 0 {
+		return
 	}
+	keys := make([]string, 0, len(props))
+	for k := range props {
+		keys = append(keys, k)
+	}
+	insertWorldPropertyKeys(tx, worldID, keys, now)
 }

@@ -167,15 +167,7 @@ func (m *Manager) RevokeAllSessions(w http.ResponseWriter, keepCurrent bool) err
 	if keepCurrent && !m.cfg.AuthDisabled {
 		m.issueSessionCookie(w)
 	} else {
-		http.SetCookie(w, &http.Cookie{
-			Name:     sessionCookieName,
-			Value:    "",
-			Path:     "/",
-			Expires:  time.Unix(0, 0),
-			MaxAge:   -1,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-		})
+		clearSessionCookie(w)
 	}
 	if m.log != nil {
 		m.log.Info("security.revoke_sessions", "Rotated session epoch and revoked active sessions", "keep_current", keepCurrent)
@@ -279,6 +271,24 @@ func (m *Manager) issueSessionCookie(w http.ResponseWriter) {
 	})
 }
 
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func writeAuthJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
 func (m *Manager) IsAuthenticated(r *http.Request) bool {
 	if m.cfg.AuthDisabled {
 		return true
@@ -293,9 +303,7 @@ func (m *Manager) IsAuthenticated(r *http.Request) bool {
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !m.IsAuthenticated(r) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "authentication required"})
+			writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -342,7 +350,7 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
 	clientIP := ClientIP(r)
@@ -350,9 +358,7 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		if m.log != nil {
 			m.log.Warn("auth.login", "Failed login attempt", "remote", clientIP)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid credentials"})
+		writeAuthJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
 
@@ -362,33 +368,22 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		m.log.Info("auth.login", "User logged in", "remote", clientIP)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeAuthJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"auth_disabled": m.cfg.AuthDisabled,
 	})
 }
 
 func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		Expires:  time.Unix(0, 0),
-		MaxAge:   -1,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	clearSessionCookie(w)
 	if m.log != nil {
 		m.log.Info("auth.logout", "User logged out", "remote", ClientIP(r))
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	writeAuthJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (m *Manager) HandleMe(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	writeAuthJSON(w, http.StatusOK, map[string]any{
 		"authenticated": m.IsAuthenticated(r),
 		"auth_disabled": m.cfg.AuthDisabled,
 	})

@@ -1,35 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Compass,
-  FileDown,
-  Globe2,
-  Map as MapIcon,
-  Network,
-  Plus,
-  Save,
-  Search,
-  SlidersHorizontal,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   AppearanceSettings,
   AuthState,
-  Entry,
-  EntryContext,
-  EntryKind,
   EntrySummary,
   Journal,
-  MapPin,
   SectionMode,
   SettingsTab,
-  Visibility,
   World,
 } from './types';
 import { api } from './api';
@@ -39,12 +16,44 @@ import {
   DEFAULT_PROFILE,
   loadCachedAppearance,
 } from './theme';
+import { LoginScreen } from './components/LoginScreen';
+import { TopBar } from './components/TopBar';
+import { CreateWorldModal } from './components/CreateWorldModal';
+import { EntryWorkspace } from './components/EntryWorkspace';
 import { WikiTreeSidebar } from './components/WikiTreeSidebar';
-import { WikiEditor } from './components/WikiEditor';
-import { EntrySidePanel, type SidePanelTab } from './components/EntrySidePanel';
 import { JournalView } from './components/JournalView';
 import { QuickSearchModal } from './components/QuickSearchModal';
 import { SettingsView } from './components/SettingsView';
+
+function parseLocationParams() {
+  const sp = new URLSearchParams(window.location.search);
+  const secParam = sp.get('section');
+  const tabParam = sp.get('tab');
+  const journalParam = sp.get('journal') || undefined;
+  const settingsTab: SettingsTab =
+    tabParam === 'world' ||
+    tabParam === 'backups' ||
+    tabParam === 'security' ||
+    tabParam === 'profile'
+      ? tabParam
+      : 'appearance';
+
+  return {
+    world: sp.get('world') || undefined,
+    entry: sp.get('entry') || undefined,
+    journal: journalParam,
+    settingsTab,
+    section: (
+      secParam === 'settings'
+        ? 'settings'
+        : secParam === 'journals' || journalParam
+          ? 'journals'
+          : secParam === 'maps'
+            ? 'maps'
+            : 'wiki'
+    ) as SectionMode,
+  };
+}
 
 export default function App() {
   const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
@@ -58,48 +67,16 @@ export default function App() {
   }));
 
   const [auth, setAuth] = useState<AuthState | null>(null);
-  const [password, setPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-
-  // Parse URL params for deep linking & browser back/forward history
-  const parseLocationParams = () => {
-    const sp = new URLSearchParams(window.location.search);
-    const secParam = sp.get('section');
-    const tabParam = sp.get('tab');
-    const journalParam = sp.get('journal') || undefined;
-    const settingsTab: SettingsTab =
-      tabParam === 'world' ||
-      tabParam === 'backups' ||
-      tabParam === 'security' ||
-      tabParam === 'profile'
-        ? tabParam
-        : 'appearance';
-    return {
-      world: sp.get('world') || undefined,
-      entry: sp.get('entry') || undefined,
-      journal: journalParam,
-      settingsTab,
-      section: (
-        secParam === 'settings'
-          ? 'settings'
-          : secParam === 'journals' || journalParam
-            ? 'journals'
-            : secParam === 'maps'
-              ? 'maps'
-              : 'wiki'
-      ) as SectionMode,
-    };
-  };
 
   const initialParamsRef = useRef(parseLocationParams());
   const isPoppingHistoryRef = useRef(false);
   const hasHydratedUrlRef = useRef(false);
+  const worldLoadReqIdRef = useRef(0);
+  const entryDirtyRef = useRef(false);
 
   const [worlds, setWorlds] = useState<World[]>([]);
   const [activeWorldId, setActiveWorldId] = useState<string>('');
   const [creatingWorld, setCreatingWorld] = useState(false);
-  const [newWorldName, setNewWorldName] = useState('');
-  const [newWorldDesc, setNewWorldDesc] = useState('');
 
   const [section, setSection] = useState<SectionMode>(() => initialParamsRef.current.section);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => initialParamsRef.current.settingsTab);
@@ -107,38 +84,29 @@ export default function App() {
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(
     () => initialParamsRef.current.entry || null
   );
-  const [activeEntry, setActiveEntry] = useState<Entry | null>(null);
-  const [entryContext, setEntryContext] = useState<EntryContext | null>(null);
-  const [entryPins, setEntryPins] = useState<MapPin[]>([]);
   const [selectedJournalId, setSelectedJournalId] = useState<string | null>(
     () => initialParamsRef.current.journal || null
   );
   const [journals, setJournals] = useState<Journal[]>([]);
-
   const [propertyKeys, setPropertyKeys] = useState<string[]>([]);
-  const [savingEntry, setSavingEntry] = useState(false);
-  const [dirtyEntry, setDirtyEntry] = useState(false);
-  const [uploadingMap, setUploadingMap] = useState(false);
+  const [entryReloadNonce, setEntryReloadNonce] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [sidePanelOpen, setSidePanelOpen] = useState(false);
-  const [sideTab, setSideTab] = useState<SidePanelTab>('related');
-  const [sidePanelPct, setSidePanelPct] = useState<number>(44);
-  const [draggingSidePanel, setDraggingSidePanel] = useState(false);
-  const globalStageRef = useRef<HTMLDivElement | null>(null);
-  const lastAutoSideEntryIdRef = useRef<string | null>(null);
-  const userCollapsedSidePanelRef = useRef<boolean>(false);
-
-  // Reusable property selector draft
-  const [selectedPropKey, setSelectedPropKey] = useState<string>('');
-  const [customPropKey, setCustomPropKey] = useState<string>('');
-  const [propVal, setPropVal] = useState('');
-  const mapUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     applyAppearanceToDocument(appSettings.appearance);
     cacheAppearance(appSettings.appearance);
   }, [appSettings.appearance]);
+
+  // Warn before closing/reloading tab with unsaved entry edits
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (entryDirtyRef.current) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   // Global Cmd/Ctrl+K shortcut
   useEffect(() => {
@@ -158,6 +126,15 @@ export default function App() {
       .me()
       .then((state) => setAuth(state))
       .catch(() => setAuth({ authenticated: false, auth_disabled: false }));
+  }, []);
+
+  const confirmDiscardUnsaved = useCallback(() => {
+    if (!entryDirtyRef.current) return true;
+    return confirm('You have unsaved changes. Discard them and continue?');
+  }, []);
+
+  const handleEntryDirtyChange = useCallback((dirty: boolean) => {
+    entryDirtyRef.current = dirty;
   }, []);
 
   const loadWorlds = useCallback(async () => {
@@ -196,7 +173,9 @@ export default function App() {
 
   const loadTree = useCallback(async (worldId: string) => {
     if (!worldId) return;
+    const reqId = worldLoadReqIdRef.current;
     const list = await api.getWorldTree(worldId);
+    if (reqId !== worldLoadReqIdRef.current) return;
     setEntries(list);
     setSelectedEntryId((cur) => {
       if (cur && list.some((e) => e.id === cur)) return cur;
@@ -206,68 +185,37 @@ export default function App() {
 
   const loadPropertyKeys = useCallback(async (worldId: string) => {
     if (!worldId) return;
+    const reqId = worldLoadReqIdRef.current;
     try {
       const keys = await api.listPropertyKeys(worldId);
+      if (reqId !== worldLoadReqIdRef.current) return;
       setPropertyKeys(keys);
-      setSelectedPropKey((cur) => (cur ? cur : keys[0] || '__custom__'));
     } catch {
+      if (reqId !== worldLoadReqIdRef.current) return;
       setPropertyKeys([]);
     }
   }, []);
 
   const loadJournals = useCallback(async (worldId: string) => {
     if (!worldId) return;
+    const reqId = worldLoadReqIdRef.current;
     try {
       const list = await api.listJournals(worldId, 'desc');
+      if (reqId !== worldLoadReqIdRef.current) return;
       setJournals(list);
     } catch {
+      if (reqId !== worldLoadReqIdRef.current) return;
       setJournals([]);
     }
   }, []);
 
   useEffect(() => {
-    if (activeWorldId) {
-      void loadTree(activeWorldId);
-      void loadPropertyKeys(activeWorldId);
-      void loadJournals(activeWorldId);
-    }
+    if (!activeWorldId) return;
+    worldLoadReqIdRef.current += 1;
+    void loadTree(activeWorldId);
+    void loadPropertyKeys(activeWorldId);
+    void loadJournals(activeWorldId);
   }, [activeWorldId, loadTree, loadPropertyKeys, loadJournals]);
-
-  const loadActiveEntry = useCallback(async (entryId: string | null) => {
-    if (!entryId) {
-      lastAutoSideEntryIdRef.current = null;
-      setActiveEntry(null);
-      setEntryContext(null);
-      setEntryPins([]);
-      setSidePanelOpen(false);
-      return;
-    }
-    const [entry, ctx] = await Promise.all([
-      api.getEntry(entryId),
-      api.getEntryContext(entryId),
-    ]);
-    setActiveEntry(entry);
-    setEntryContext(ctx);
-    setDirtyEntry(false);
-    if (lastAutoSideEntryIdRef.current !== entry.id) {
-      lastAutoSideEntryIdRef.current = entry.id;
-      const hasDirectMap = Boolean(entry.map_asset_id);
-      setSideTab(hasDirectMap ? 'map' : 'related');
-      if (!userCollapsedSidePanelRef.current) {
-        setSidePanelOpen(true);
-      }
-    }
-    if (entry.map_asset_id) {
-      const pins = await api.listEntryPins(entry.id);
-      setEntryPins(pins);
-    } else {
-      setEntryPins([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadActiveEntry(selectedEntryId);
-  }, [selectedEntryId, loadActiveEntry]);
 
   // Listen to browser Back / Forward (Alt+Left / Alt+Right)
   useEffect(() => {
@@ -297,24 +245,15 @@ export default function App() {
     } else {
       url.searchParams.delete('tab');
     }
-    if (section === 'journals') {
-      if (selectedJournalId) {
-        url.searchParams.set('journal', selectedJournalId);
-      } else {
-        url.searchParams.delete('journal');
-      }
-      if (selectedEntryId) {
-        url.searchParams.set('entry', selectedEntryId);
-      } else {
-        url.searchParams.delete('entry');
-      }
+    if (section === 'journals' && selectedJournalId) {
+      url.searchParams.set('journal', selectedJournalId);
     } else {
       url.searchParams.delete('journal');
-      if (selectedEntryId) {
-        url.searchParams.set('entry', selectedEntryId);
-      } else {
-        url.searchParams.delete('entry');
-      }
+    }
+    if (selectedEntryId) {
+      url.searchParams.set('entry', selectedEntryId);
+    } else {
+      url.searchParams.delete('entry');
     }
 
     const nextHref = url.toString();
@@ -331,20 +270,6 @@ export default function App() {
       window.history.pushState(null, '', nextHref);
     }
   }, [activeWorldId, section, settingsTab, selectedEntryId, selectedJournalId]);
-
-  const activeWorldName = worlds.find((w) => w.id === activeWorldId)?.name || 'Atlas Wiki';
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-    try {
-      const state = await api.login(password);
-      setAuth(state);
-      setPassword('');
-    } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Login failed');
-    }
-  };
 
   const handleLogout = async () => {
     await api.logout();
@@ -369,19 +294,21 @@ export default function App() {
     setAppSettings((prev) => ({ ...prev, appearance: nextAppearance }));
   };
 
-  const handleCreateWorld = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newWorldName.trim()) return;
-    const w = await api.createWorld(newWorldName.trim(), newWorldDesc.trim());
-    setNewWorldName('');
-    setNewWorldDesc('');
-    setCreatingWorld(false);
-    await loadWorlds();
-    setActiveWorldId(w.id);
+  const handleSelectWorld = (worldId: string) => {
+    if (worldId === activeWorldId || !confirmDiscardUnsaved()) return;
+    setActiveWorldId(worldId);
+    setSelectedEntryId(null);
+    setSelectedJournalId(null);
+  };
+
+  const handleSelectSection = (nextSection: SectionMode) => {
+    const leavingEditor = (section === 'wiki' || section === 'maps') && nextSection !== 'wiki' && nextSection !== 'maps';
+    if (leavingEditor && !confirmDiscardUnsaved()) return;
+    setSection(nextSection);
   };
 
   const handleCreateEntry = async (parentId: string | null) => {
-    if (!activeWorldId) return;
+    if (!activeWorldId || !confirmDiscardUnsaved()) return;
     const created = await api.createEntry(activeWorldId, {
       parent_id: parentId,
       title: 'Untitled Entry',
@@ -393,307 +320,65 @@ export default function App() {
     setSelectedEntryId(created.id);
   };
 
-  const handleSaveEntry = async () => {
-    if (!activeEntry) return;
-    setSavingEntry(true);
-    try {
-      const updated = await api.updateEntry(activeEntry.id, {
-        title: activeEntry.title,
-        kind: activeEntry.kind,
-        content_md: activeEntry.content_md,
-        properties: activeEntry.properties,
-        visibility: activeEntry.visibility,
-      });
-      setActiveEntry(updated);
-      setDirtyEntry(false);
-      await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed');
-    } finally {
-      setSavingEntry(false);
-    }
-  };
+  const navigateToEntry = useCallback(
+    (entryId: string) => {
+      if (entryId !== selectedEntryId && !confirmDiscardUnsaved()) return;
+      setSection('wiki');
+      setSelectedEntryId(entryId);
+    },
+    [selectedEntryId, confirmDiscardUnsaved]
+  );
 
-  const handleMoveParent = async (newParentId: string) => {
-    if (!activeEntry) return;
-    try {
-      const updated = await api.moveEntry(activeEntry.id, newParentId || null);
-      setActiveEntry(updated);
-      await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Move failed');
-    }
-  };
-
-  const handleDeleteEntry = async () => {
-    if (!activeEntry) return;
-    if (!confirm(`Delete "${activeEntry.title}"? Child entries will be promoted to root.`)) return;
-    await api.deleteEntry(activeEntry.id);
-    setSelectedEntryId(null);
-    await loadTree(activeWorldId);
-  };
-
-  const handleUploadMap = async (ev: React.ChangeEvent<HTMLInputElement>) => {
-    const file = ev.target.files?.[0];
-    ev.target.value = '';
-    if (!file || !activeEntry) return;
-    setUploadingMap(true);
-    try {
-      const updated = await api.attachEntryMap(activeEntry.id, file);
-      setActiveEntry(updated);
-      userCollapsedSidePanelRef.current = false;
-      setSideTab('map');
-      setSidePanelOpen(true);
-      await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Map upload failed');
-    } finally {
-      setUploadingMap(false);
-    }
-  };
-
-  const handleDetachMap = async () => {
-    if (!activeEntry || !confirm('Remove the attached map image from this entry?')) return;
-    await api.detachEntryMap(activeEntry.id);
-    await Promise.all([loadTree(activeWorldId), loadActiveEntry(activeEntry.id)]);
-  };
-
-  const handleAddProperty = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeEntry) return;
-    const key = (selectedPropKey === '__custom__' ? customPropKey : selectedPropKey)
-      .trim()
-      .toLowerCase();
-    if (!key) return;
-    if (activeWorldId && !propertyKeys.includes(key)) {
-      try {
-        await api.createPropertyKey(activeWorldId, key);
-        await loadPropertyKeys(activeWorldId);
-      } catch {
-        // non-blocking: saving the entry also registers keys on the server
-      }
-    }
-    setSelectedPropKey(key);
-    const nextProps: Record<string, string> = {};
-    for (const [existingKey, existingVal] of Object.entries(activeEntry.properties || {})) {
-      const normalizedExisting = existingKey.trim().toLowerCase();
-      if (normalizedExisting && normalizedExisting !== key) {
-        nextProps[normalizedExisting] = existingVal;
-      }
-    }
-    nextProps[key] = propVal.trim();
-    setActiveEntry({
-      ...activeEntry,
-      properties: nextProps,
-    });
-    setCustomPropKey('');
-    setPropVal('');
-    setDirtyEntry(true);
-  };
-
-  const handleRemoveProperty = (key: string) => {
-    if (!activeEntry) return;
-    const next = { ...activeEntry.properties };
-    delete next[key];
-    setActiveEntry({ ...activeEntry, properties: next });
-    setDirtyEntry(true);
-  };
-
-  const navigateToEntry = (entryId: string) => {
-    setSection('wiki');
+  const handleSelectEntry = (entryId: string) => {
+    if (entryId !== selectedEntryId && !confirmDiscardUnsaved()) return;
     setSelectedEntryId(entryId);
   };
 
   const handleGoHome = () => {
-    setSection('wiki');
     const rootEntry = entries.find((e) => !e.parent_id) || entries[0] || null;
-    setSelectedEntryId(rootEntry?.id || null);
+    const nextId = rootEntry?.id || null;
+    if (nextId !== selectedEntryId && !confirmDiscardUnsaved()) return;
+    setSection('wiki');
+    setSelectedEntryId(nextId);
   };
 
-  const toggleSidePanelTab = (tab: SidePanelTab) => {
-    if (sidePanelOpen && sideTab === tab) {
-      userCollapsedSidePanelRef.current = true;
-      setSidePanelOpen(false);
-    } else {
-      userCollapsedSidePanelRef.current = false;
-      setSideTab(tab);
-      setSidePanelOpen(true);
-    }
-  };
+  const openJournal = useCallback(
+    (journalId: string) => {
+      if ((section === 'wiki' || section === 'maps') && !confirmDiscardUnsaved()) return;
+      setSection('journals');
+      setSelectedJournalId(journalId);
+    },
+    [section, confirmDiscardUnsaved]
+  );
 
-  const closeSidePanel = () => {
-    userCollapsedSidePanelRef.current = true;
-    setSidePanelOpen(false);
-  };
+  const handleEntriesChanged = useCallback(async () => {
+    await loadTree(activeWorldId);
+  }, [activeWorldId, loadTree]);
 
-  const startSidePanelResize = (ev: React.MouseEvent) => {
-    ev.preventDefault();
-    const stage = globalStageRef.current;
-    if (!stage) return;
+  const handlePropertyKeysChanged = useCallback(async () => {
+    await loadPropertyKeys(activeWorldId);
+  }, [activeWorldId, loadPropertyKeys]);
 
-    setDraggingSidePanel(true);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
+  const handleEntryDeleted = useCallback(async () => {
+    setSelectedEntryId(null);
+    await loadTree(activeWorldId);
+  }, [activeWorldId, loadTree]);
 
-    const onMove = (moveEv: MouseEvent) => {
-      const rect = stage.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const rightPx = rect.right - moveEv.clientX;
-      const pct = Math.max(22, Math.min(72, (rightPx / rect.width) * 100));
-      setSidePanelPct(pct);
-    };
-
-    const onUp = () => {
-      setDraggingSidePanel(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  };
-
-  // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab
-  useEffect(() => {
-    if (section === 'maps') {
-      userCollapsedSidePanelRef.current = false;
-      setSideTab('map');
-      setSidePanelOpen(true);
-    }
-  }, [section]);
-
-  // Global Cmd/Ctrl+S shortcut to save unsaved entry changes
-  useEffect(() => {
-    const onSaveKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        if ((section === 'wiki' || section === 'maps') && activeEntry && dirtyEntry && !savingEntry) {
-          e.preventDefault();
-          void handleSaveEntry();
-        }
-      }
-    };
-    window.addEventListener('keydown', onSaveKey);
-    return () => window.removeEventListener('keydown', onSaveKey);
-  }, [section, activeEntry, dirtyEntry, savingEntry]);
-
-  const openJournal = (journalId: string) => {
-    setSection('journals');
-    setSelectedJournalId(journalId);
-  };
-
-  if (!auth) {
-    return (
-      <div className="login-shell">
-        <div className="muted">Loading Atlas Wiki...</div>
-      </div>
-    );
-  }
-
-  if (!auth.authenticated) {
-    return (
-      <div className="login-shell">
-        <form className="login-card" onSubmit={handleLogin}>
-          <div className="brand" style={{ fontSize: 19, marginBottom: 6 }}>
-            <Compass size={22} /> Atlas Wiki
-          </div>
-          <p className="muted" style={{ marginTop: 0, marginBottom: 20 }}>
-            Personal worldbuilding wiki &amp; interactive atlas.
-          </p>
-          <label className="field-label">Admin Password</label>
-          <input
-            type="password"
-            className="text-input"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter password..."
-            autoFocus
-          />
-          {loginError && (
-            <div style={{ color: 'var(--danger)', fontSize: 12, marginTop: 8 }}>{loginError}</div>
-          )}
-          <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginTop: 14 }}>
-            Sign In
-          </button>
-        </form>
-      </div>
-    );
+  if (!auth || !auth.authenticated) {
+    return <LoginScreen loading={!auth} onAuthenticated={setAuth} />;
   }
 
   return (
     <div className="app-shell">
-      {/* Top Navigation Bar */}
-      <header className="topbar">
-        <div className="topbar-left">
-          <button
-            type="button"
-            className="brand brand-btn"
-            onClick={handleGoHome}
-            title="Go to Home"
-          >
-            <Compass size={19} style={{ color: 'var(--accent)' }} />
-            <span>Atlas Wiki</span>
-          </button>
+      <TopBar
+        worlds={worlds}
+        activeWorldId={activeWorldId}
+        onGoHome={handleGoHome}
+        onSelectWorld={handleSelectWorld}
+        onOpenCreateWorld={() => setCreatingWorld(true)}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
 
-          <select
-            className="world-select"
-            value={activeWorldId}
-            onChange={(e) => {
-              setActiveWorldId(e.target.value);
-              setSelectedEntryId(null);
-            }}
-            aria-label="Active World"
-          >
-            {worlds.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setCreatingWorld(true)}
-            title="Create New World"
-          >
-            <Plus size={13} /> World
-          </button>
-
-          <div className="history-nav" aria-label="History Navigation">
-            <button
-              type="button"
-              className="btn btn-icon"
-              onClick={() => window.history.back()}
-              title="Back (Alt+Left)"
-            >
-              <ArrowLeft size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-icon"
-              onClick={() => window.history.forward()}
-              title="Forward (Alt+Right)"
-            >
-              <ArrowRight size={14} />
-            </button>
-          </div>
-        </div>
-
-        <div className="topbar-right">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setSearchOpen(true)}
-            title="Quick Switcher & Search (Ctrl/Cmd+K)"
-          >
-            <Search size={13} /> Search <span className="muted" style={{ fontSize: 11 }}>⌘K</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
       <div className="main-body">
         <WikiTreeSidebar
           entries={entries}
@@ -705,9 +390,10 @@ export default function App() {
           themeMode={appSettings.appearance.theme_mode}
           authDisabled={auth.auth_disabled}
           profile={appSettings.profile}
-          onSelectSection={setSection}
-          onSelectEntry={(id) => setSelectedEntryId(id)}
+          onSelectSection={handleSelectSection}
+          onSelectEntry={handleSelectEntry}
           onSelectJournal={(id) => {
+            if ((section === 'wiki' || section === 'maps') && !confirmDiscardUnsaved()) return;
             setSection('journals');
             setSelectedJournalId(id);
           }}
@@ -718,425 +404,91 @@ export default function App() {
           onLogout={handleLogout}
         />
 
-            {section === 'journals' ? (
-              activeWorldId ? (
-                <JournalView
-                  worldId={activeWorldId}
-                  worldName={activeWorldName}
-                  entries={entries}
-                  initialJournalId={selectedJournalId}
-                  onSelectJournalId={setSelectedJournalId}
-                  onNavigateEntry={navigateToEntry}
-                  onJournalsMutated={() => {
-                    void loadActiveEntry(selectedEntryId);
-                    void loadJournals(activeWorldId);
-                  }}
-                />
-              ) : (
-                <main className="workspace" />
-              )
-            ) : (
-              <div ref={globalStageRef} className="global-stage">
-                <main className="workspace">
-                  {section === 'settings' ? (
-                    <SettingsView
-                      tab={settingsTab}
-                      settings={appSettings}
-                      worlds={worlds}
-                      activeWorld={worlds.find((w) => w.id === activeWorldId) || null}
-                      entries={entries}
-                      journalsCount={journals.length}
-                      onWorldUpdated={() => void loadWorlds()}
-                      onWorldDeleted={async (deletedId) => {
-                        const list = await api.listWorlds();
-                        setWorlds(list);
-                        const nextWorld = list.find((w) => w.id !== deletedId) || null;
-                        setActiveWorldId(nextWorld?.id || '');
-                        setSelectedEntryId(null);
-                        setSelectedJournalId(null);
-                        if (!nextWorld) {
-                          setEntries([]);
-                          setJournals([]);
-                          setActiveEntry(null);
-                          setEntryContext(null);
-                          setEntryPins([]);
-                        }
-                        setSection('wiki');
-                      }}
-                      onWorldImported={async () => {
-                        await loadWorlds();
-                      }}
-                      onSwitchWorld={(worldId) => {
-                        setActiveWorldId(worldId);
-                        setSelectedEntryId(null);
-                        setSelectedJournalId(null);
-                        setSection('wiki');
-                      }}
-                      onPreviewAppearance={handlePreviewAppearance}
-                      onSettingsSaved={setAppSettings}
-                      onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}
-                    />
-                  ) : activeEntry ? (
-                  <div className="editor-container">
-                    {/* Compact Entry Action Bar */}
-                    <div className="entry-header-bar">
-                      <div className="entry-header-left">
-                        <nav className="breadcrumbs" style={{ marginBottom: 0 }} aria-label="Entry hierarchy">
-                          {entryContext?.ancestors.map((anc) => (
-                            <React.Fragment key={anc.id}>
-                              <button type="button" onClick={() => navigateToEntry(anc.id)}>
-                                {anc.title}
-                              </button>
-                              <ChevronRight size={12} />
-                            </React.Fragment>
-                          ))}
-                          <span style={{ color: 'var(--text)', fontWeight: 600 }}>{activeEntry.title || 'Untitled'}</span>
-                        </nav>
-
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
-                          onClick={() => setDetailsOpen((o) => !o)}
-                          title="Toggle metadata and properties"
-                        >
-                          <SlidersHorizontal size={12} />
-                          Details
-                          {Object.keys(activeEntry.properties || {}).length > 0 && (
-                            <span className="muted" style={{ fontSize: 11 }}>
-                              ({Object.keys(activeEntry.properties).length})
-                            </span>
-                          )}
-                          {detailsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                        </button>
-                      </div>
-
-                      <div className="entry-header-right">
-                        {savingEntry ? (
-                          <span className="save-status">Saving...</span>
-                        ) : dirtyEntry ? (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={handleSaveEntry}
-                            title="Save changes (Ctrl/Cmd+S)"
-                          >
-                            <Save size={13} /> Save
-                          </button>
-                        ) : (
-                          <span className="save-status saved" title="All changes saved">
-                            <Check size={13} /> Saved
-                          </span>
-                        )}
-
-                        <a
-                          className="btn btn-sm"
-                          href={api.entryPdfUrl(activeEntry.id)}
-                          style={{ textDecoration: 'none' }}
-                          title="Download print-ready A4 PDF of this entry"
-                        >
-                          <FileDown size={13} /> PDF
-                        </a>
-
-                        <button
-                          type="button"
-                          className="btn btn-icon btn-danger"
-                          onClick={handleDeleteEntry}
-                          title="Delete Entry"
-                          aria-label="Delete Entry"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${sidePanelOpen && sideTab === 'map' ? 'btn-active-accent' : ''}`}
-                          onClick={() => toggleSidePanelTab('map')}
-                          title={sidePanelOpen && sideTab === 'map' ? 'Collapse Map Panel' : 'Open Map Panel'}
-                        >
-                          <MapIcon size={13} />
-                          Map
-                          {activeEntry.map_asset && entryPins.length > 0 && (
-                            <span style={{ fontSize: 11, opacity: 0.8 }}>({entryPins.length})</span>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${sidePanelOpen && sideTab === 'related' ? 'btn-active-accent' : ''}`}
-                          onClick={() => toggleSidePanelTab('related')}
-                          title={sidePanelOpen && sideTab === 'related' ? 'Collapse Related Web' : 'Open Related Web'}
-                        >
-                          <Network size={13} />
-                          Related
-                          {entryContext && (
-                            <span style={{ fontSize: 11, opacity: 0.8 }}>
-                              ({entryContext.ancestors.length +
-                                entryContext.children.length +
-                                entryContext.outgoing_links.length +
-                                entryContext.backlinks.length +
-                                entryContext.journal_mentions.length})
-                            </span>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Inline-Editable Document Title */}
-                    <input
-                      className="entry-title-input"
-                      value={activeEntry.title}
-                      onChange={(e) => {
-                        setActiveEntry({ ...activeEntry, title: e.target.value });
-                        setDirtyEntry(true);
-                      }}
-                      placeholder="Entry Title..."
-                    />
-
-                    {/* Slim Inline Metadata Summary when Details Drawer is Collapsed */}
-                    {!detailsOpen && (
-                      <div className="entry-summary-strip">
-                        <span className={`kind-badge kind-${activeEntry.kind}`}>{activeEntry.kind}</span>
-                        <span className="entry-summary-tag">{activeEntry.visibility}</span>
-                        {Object.entries(activeEntry.properties || {})
-                          .sort(([a], [b]) => a.localeCompare(b))
-                          .map(([k, v]) => (
-                            <span key={k} className="entry-summary-tag">
-                              <strong>{k}:</strong> {v}
-                            </span>
-                          ))}
-                      </div>
-                    )}
-
-                    {/* Collapsible Metadata & Properties Drawer */}
-                    {detailsOpen && (
-                      <div className="details-drawer">
-                        <div className="details-meta-row">
-                          <select
-                            className="meta-select"
-                            value={activeEntry.kind}
-                            onChange={(e) => {
-                              setActiveEntry({ ...activeEntry, kind: e.target.value as EntryKind });
-                              setDirtyEntry(true);
-                            }}
-                          >
-                            <option value="lore">Lore</option>
-                            <option value="location">Location</option>
-                            <option value="character">Character</option>
-                            <option value="objective">Objective</option>
-                            <option value="other">Other</option>
-                          </select>
-
-                          <select
-                            className="meta-select"
-                            value={activeEntry.visibility}
-                            onChange={(e) => {
-                              setActiveEntry({ ...activeEntry, visibility: e.target.value as Visibility });
-                              setDirtyEntry(true);
-                            }}
-                          >
-                            <option value="private">Private</option>
-                            <option value="shared">Shared (Player-Ready)</option>
-                          </select>
-
-                          <select
-                            className="meta-select"
-                            value={activeEntry.parent_id || ''}
-                            onChange={(e) => handleMoveParent(e.target.value)}
-                            title="Parent Entry"
-                          >
-                            <option value="">Parent: Root</option>
-                            {entries
-                              .filter((e) => e.id !== activeEntry.id)
-                              .map((e) => (
-                                <option key={e.id} value={e.id}>
-                                  Parent: {e.title}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <form
-                            onSubmit={handleAddProperty}
-                            style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
-                          >
-                            <span className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-                              Properties:
-                            </span>
-                            <select
-                              className="meta-select"
-                              value={selectedPropKey}
-                              onChange={(e) => setSelectedPropKey(e.target.value)}
-                              aria-label="Property Key"
-                            >
-                              {propertyKeys.map((k) => (
-                                <option key={k} value={k}>
-                                  {k}
-                                </option>
-                              ))}
-                              <option value="__custom__">+ Add new key...</option>
-                            </select>
-                            {selectedPropKey === '__custom__' && (
-                              <input
-                                className="meta-input"
-                                placeholder="New property name (lowercase)..."
-                                value={customPropKey}
-                                onChange={(e) => setCustomPropKey(e.target.value)}
-                                autoFocus
-                              />
-                            )}
-                            <input
-                              className="meta-input"
-                              placeholder="Value"
-                              value={propVal}
-                              onChange={(e) => setPropVal(e.target.value)}
-                            />
-                            <button type="submit" className="btn btn-sm">
-                              <Plus size={12} /> Set
-                            </button>
-                          </form>
-                          {Object.keys(activeEntry.properties || {}).length > 0 && (
-                            <div className="props-grid">
-                              {Object.entries(activeEntry.properties)
-                                .sort(([a], [b]) => a.localeCompare(b))
-                                .map(([k, v]) => (
-                                  <span key={k} className="prop-chip">
-                                    <strong>{k}:</strong> {v}
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost"
-                                      style={{ padding: 0, border: 'none' }}
-                                      onClick={() => handleRemoveProperty(k)}
-                                      title="Remove property"
-                                    >
-                                      <X size={12} />
-                                    </button>
-                                  </span>
-                                ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Centered Rich Tiptap Editor with [[ Autocomplete */}
-                    <WikiEditor
-                      docKey={activeEntry.id}
-                      worldId={activeWorldId}
-                      value={activeEntry.content_md}
-                      entries={entries}
-                      onChange={(md) => {
-                        setActiveEntry((prev) => (prev ? { ...prev, content_md: md } : prev));
-                        setDirtyEntry(true);
-                      }}
-                      onNavigateEntry={navigateToEntry}
-                    />
-                  </div>
-                ) : (
-                  <div style={{ textAlign: 'center', paddingTop: 80 }}>
-                    <Globe2 size={36} style={{ opacity: 0.35, marginBottom: 10 }} />
-                    <p className="muted">Select an entry from the Wiki Tree or create a new one.</p>
-                  </div>
-                )}
-              </main>
-
-              {/* Hidden file input for attaching/replacing maps */}
-              <input
-                ref={mapUploadInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                style={{ display: 'none' }}
-                onChange={handleUploadMap}
+        {section === 'journals' ? (
+          activeWorldId ? (
+            <JournalView
+              worldId={activeWorldId}
+              entries={entries}
+              initialJournalId={selectedJournalId}
+              onSelectJournalId={setSelectedJournalId}
+              onNavigateEntry={navigateToEntry}
+              onJournalsMutated={() => {
+                setEntryReloadNonce((n) => n + 1);
+                void loadJournals(activeWorldId);
+              }}
+            />
+          ) : (
+            <main className="workspace" />
+          )
+        ) : section === 'settings' ? (
+          <div className="global-stage">
+            <main className="workspace">
+              <SettingsView
+                tab={settingsTab}
+                settings={appSettings}
+                worlds={worlds}
+                activeWorld={worlds.find((w) => w.id === activeWorldId) || null}
+                entries={entries}
+                journalsCount={journals.length}
+                onWorldUpdated={() => void loadWorlds()}
+                onWorldDeleted={async (deletedId) => {
+                  const list = await api.listWorlds();
+                  setWorlds(list);
+                  const nextWorld = list.find((w) => w.id !== deletedId) || null;
+                  setActiveWorldId(nextWorld?.id || '');
+                  setSelectedEntryId(null);
+                  setSelectedJournalId(null);
+                  if (!nextWorld) {
+                    setEntries([]);
+                    setJournals([]);
+                  }
+                  setSection('wiki');
+                }}
+                onWorldImported={async () => {
+                  await loadWorlds();
+                }}
+                onSwitchWorld={(worldId) => {
+                  setActiveWorldId(worldId);
+                  setSelectedEntryId(null);
+                  setSelectedJournalId(null);
+                  setSection('wiki');
+                }}
+                onPreviewAppearance={handlePreviewAppearance}
+                onSettingsSaved={setAppSettings}
+                onLoggedOut={() => setAuth({ authenticated: false, auth_disabled: false })}
               />
-
-              {/* Collapsible & Draggable Right-Hand Panel: Map | Related Web */}
-              {sidePanelOpen && activeEntry && (section === 'wiki' || section === 'maps') && (
-                <>
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="Resize editor and side panel"
-                    className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
-                    onMouseDown={startSidePanelResize}
-                    onDoubleClick={() => setSidePanelPct(44)}
-                    title="Drag to resize • Double-click to reset"
-                  />
-                  <aside className="global-map-panel" style={{ flexBasis: `${sidePanelPct}%` }}>
-                    <EntrySidePanel
-                      worldId={activeWorldId}
-                      entry={activeEntry}
-                      context={entryContext}
-                      entries={entries}
-                      entryPins={entryPins}
-                      activeTab={sideTab}
-                      uploadingMap={uploadingMap}
-                      onChangeTab={setSideTab}
-                      onClose={closeSidePanel}
-                      onRequestUploadMap={() => mapUploadInputRef.current?.click()}
-                      onDetachMap={handleDetachMap}
-                      onPinsChanged={() => void loadActiveEntry(activeEntry.id)}
-                      onEntryCreated={() => void loadTree(activeWorldId)}
-                      onNavigateEntry={navigateToEntry}
-                      onOpenJournal={openJournal}
-                    />
-                  </aside>
-                </>
-              )}
-            </div>
-            )}
+            </main>
+          </div>
+        ) : (
+          <EntryWorkspace
+            worldId={activeWorldId}
+            section={section}
+            selectedEntryId={selectedEntryId}
+            entries={entries}
+            propertyKeys={propertyKeys}
+            reloadNonce={entryReloadNonce}
+            onEntriesChanged={handleEntriesChanged}
+            onPropertyKeysChanged={handlePropertyKeysChanged}
+            onEntryDeleted={handleEntryDeleted}
+            onNavigateEntry={navigateToEntry}
+            onOpenJournal={openJournal}
+            onDirtyChange={handleEntryDirtyChange}
+          />
+        )}
       </div>
 
-      {/* Create World Modal */}
       {creatingWorld && (
-        <div className="modal-backdrop" onClick={() => setCreatingWorld(false)}>
-          <form
-            className="modal-card"
-            style={{ padding: 20 }}
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateWorld}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <strong>Create New World</strong>
-              <button type="button" className="btn btn-ghost btn-icon" onClick={() => setCreatingWorld(false)}>
-                <X size={15} />
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div>
-                <label className="field-label">World Name</label>
-                <input
-                  className="text-input"
-                  value={newWorldName}
-                  onChange={(e) => setNewWorldName(e.target.value)}
-                  placeholder="e.g. Shattered Isles"
-                  autoFocus
-                  required
-                />
-              </div>
-              <div>
-                <label className="field-label">Description (optional)</label>
-                <textarea
-                  className="text-input"
-                  rows={3}
-                  value={newWorldDesc}
-                  onChange={(e) => setNewWorldDesc(e.target.value)}
-                  placeholder="High-level theme or premise..."
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn" onClick={() => setCreatingWorld(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Create World
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
+        <CreateWorldModal
+          onClose={() => setCreatingWorld(false)}
+          onCreated={async (world) => {
+            await loadWorlds();
+            setActiveWorldId(world.id);
+            setSelectedEntryId(null);
+            setSelectedJournalId(null);
+          }}
+        />
       )}
 
-      {/* Cmd/Ctrl+K Quick Search Modal */}
       {searchOpen && activeWorldId && (
         <QuickSearchModal
           worldId={activeWorldId}

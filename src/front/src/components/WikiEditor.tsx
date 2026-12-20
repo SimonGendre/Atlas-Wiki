@@ -141,6 +141,13 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
     },
   });
 
+  // Clear any open [[ autocomplete popover when switching documents
+  useEffect(() => {
+    setSuggestQuery(null);
+    setSuggestRange(null);
+    setActiveIndex(0);
+  }, [docKey]);
+
   // Reset editor content only when switching document or external value changed
   useEffect(() => {
     if (!editor) return;
