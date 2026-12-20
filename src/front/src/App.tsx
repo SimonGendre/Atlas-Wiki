@@ -122,12 +122,12 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
-  const [sideTab, setSideTab] = useState<SidePanelTab>('map');
-  const [mapPanelPct, setMapPanelPct] = useState<number>(50);
-  const [relatedPanelPct, setRelatedPanelPct] = useState<number>(34);
+  const [sideTab, setSideTab] = useState<SidePanelTab>('related');
+  const [sidePanelPct, setSidePanelPct] = useState<number>(44);
   const [draggingSidePanel, setDraggingSidePanel] = useState(false);
   const globalStageRef = useRef<HTMLDivElement | null>(null);
   const lastAutoSideEntryIdRef = useRef<string | null>(null);
+  const userCollapsedSidePanelRef = useRef<boolean>(false);
 
   // Reusable property selector draft
   const [selectedPropKey, setSelectedPropKey] = useState<string>('');
@@ -251,12 +251,10 @@ export default function App() {
     setDirtyEntry(false);
     if (lastAutoSideEntryIdRef.current !== entry.id) {
       lastAutoSideEntryIdRef.current = entry.id;
-      const hasMapContext = Boolean(entry.map_asset_id || ctx.applicable_map);
-      if (hasMapContext) {
-        setSideTab('map');
+      const hasDirectMap = Boolean(entry.map_asset_id);
+      setSideTab(hasDirectMap ? 'map' : 'related');
+      if (!userCollapsedSidePanelRef.current) {
         setSidePanelOpen(true);
-      } else {
-        setSidePanelOpen(false);
       }
     }
     if (entry.map_asset_id) {
@@ -443,6 +441,7 @@ export default function App() {
     try {
       const updated = await api.attachEntryMap(activeEntry.id, file);
       setActiveEntry(updated);
+      userCollapsedSidePanelRef.current = false;
       setSideTab('map');
       setSidePanelOpen(true);
       await Promise.all([loadTree(activeWorldId), loadActiveEntry(updated.id)]);
@@ -511,15 +510,20 @@ export default function App() {
     setSelectedEntryId(rootEntry?.id || null);
   };
 
-  const activeSidePct = sideTab === 'map' ? mapPanelPct : relatedPanelPct;
-
   const toggleSidePanelTab = (tab: SidePanelTab) => {
     if (sidePanelOpen && sideTab === tab) {
+      userCollapsedSidePanelRef.current = true;
       setSidePanelOpen(false);
     } else {
+      userCollapsedSidePanelRef.current = false;
       setSideTab(tab);
       setSidePanelOpen(true);
     }
+  };
+
+  const closeSidePanel = () => {
+    userCollapsedSidePanelRef.current = true;
+    setSidePanelOpen(false);
   };
 
   const startSidePanelResize = (ev: React.MouseEvent) => {
@@ -536,11 +540,7 @@ export default function App() {
       if (rect.width <= 0) return;
       const rightPx = rect.right - moveEv.clientX;
       const pct = Math.max(22, Math.min(72, (rightPx / rect.width) * 100));
-      if (sideTab === 'map') {
-        setMapPanelPct(pct);
-      } else {
-        setRelatedPanelPct(pct);
-      }
+      setSidePanelPct(pct);
     };
 
     const onUp = () => {
@@ -558,6 +558,7 @@ export default function App() {
   // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab
   useEffect(() => {
     if (section === 'maps') {
+      userCollapsedSidePanelRef.current = false;
       setSideTab('map');
       setSidePanelOpen(true);
     }
@@ -1057,16 +1058,10 @@ export default function App() {
                     aria-label="Resize editor and side panel"
                     className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
                     onMouseDown={startSidePanelResize}
-                    onDoubleClick={() => {
-                      if (sideTab === 'map') {
-                        setMapPanelPct(50);
-                      } else {
-                        setRelatedPanelPct(34);
-                      }
-                    }}
+                    onDoubleClick={() => setSidePanelPct(44)}
                     title="Drag to resize • Double-click to reset"
                   />
-                  <aside className="global-map-panel" style={{ flexBasis: `${activeSidePct}%` }}>
+                  <aside className="global-map-panel" style={{ flexBasis: `${sidePanelPct}%` }}>
                     <EntrySidePanel
                       worldId={activeWorldId}
                       entry={activeEntry}
@@ -1076,7 +1071,7 @@ export default function App() {
                       activeTab={sideTab}
                       uploadingMap={uploadingMap}
                       onChangeTab={setSideTab}
-                      onClose={() => setSidePanelOpen(false)}
+                      onClose={closeSidePanel}
                       onRequestUploadMap={() => mapUploadInputRef.current?.click()}
                       onDetachMap={handleDetachMap}
                       onPinsChanged={() => void loadActiveEntry(activeEntry.id)}
