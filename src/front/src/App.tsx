@@ -57,7 +57,7 @@ function parseLocationParams() {
 }
 
 export default function App() {
-  const { confirm } = useDialog();
+  const { confirm, notify } = useDialog();
   const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
     profile: DEFAULT_PROFILE,
     appearance: loadCachedAppearance(),
@@ -92,6 +92,7 @@ export default function App() {
   const [journals, setJournals] = useState<Journal[]>([]);
   const [propertyKeys, setPropertyKeys] = useState<string[]>([]);
   const [entryReloadNonce, setEntryReloadNonce] = useState(0);
+  const [autoEditEntryId, setAutoEditEntryId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
@@ -317,15 +318,20 @@ export default function App() {
 
   const handleCreateEntry = async (parentId: string | null) => {
     if (!activeWorldId || !(await confirmDiscardUnsaved())) return;
-    const created = await api.createEntry(activeWorldId, {
-      parent_id: parentId,
-      title: 'Untitled Entry',
-      kind: 'lore',
-      content_md: '',
-    });
-    await loadTree(activeWorldId);
-    setSection('wiki');
-    setSelectedEntryId(created.id);
+    try {
+      const created = await api.createEntry(activeWorldId, {
+        parent_id: parentId,
+        title: 'Untitled Entry',
+        kind: 'lore',
+        content_md: '',
+      });
+      await loadTree(activeWorldId);
+      setAutoEditEntryId(created.id);
+      setSection('wiki');
+      setSelectedEntryId(created.id);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to create entry', 'error');
+    }
   };
 
   const navigateToEntry = useCallback(
@@ -371,6 +377,10 @@ export default function App() {
     setSelectedEntryId(null);
     await loadTree(activeWorldId);
   }, [activeWorldId, loadTree]);
+
+  const handleConsumeAutoEditEntry = useCallback(() => {
+    setAutoEditEntryId(null);
+  }, []);
 
   if (!auth || !auth.authenticated) {
     return <LoginScreen loading={!auth} onAuthenticated={setAuth} />;
@@ -475,6 +485,8 @@ export default function App() {
             entries={entries}
             propertyKeys={propertyKeys}
             reloadNonce={entryReloadNonce}
+            autoEditEntryId={autoEditEntryId}
+            onConsumeAutoEditEntry={handleConsumeAutoEditEntry}
             onEntriesChanged={handleEntriesChanged}
             onPropertyKeysChanged={handlePropertyKeysChanged}
             onEntryDeleted={handleEntryDeleted}

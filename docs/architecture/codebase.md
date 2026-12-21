@@ -64,6 +64,8 @@ Atlas-Wiki/
     │       ├── styles.css           # Responsive light/dark theme tokens & layout CSS
     │       └── components/
     │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal/Maps tabs & quick settings footer
+    │           ├── EntryWorkspace.tsx   # Entry view/edit workspace, Details drawer, save/cancel flow & split layout
+    │           ├── ParentTreeSelector.tsx # Hierarchical tree-view parent selector with filter & cycle prevention
     │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image upload
     │           ├── MapCanvas.tsx        # Leaflet CRS.Simple map, draggable/editable pins, anchored popovers
     │           ├── EntrySidePanel.tsx   # Collapsible draggable right panel: Map & aerated Related Web tabs

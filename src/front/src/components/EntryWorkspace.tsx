@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -7,17 +7,19 @@ import {
   Globe2,
   Map as MapIcon,
   Network,
+  Pencil,
   Plus,
-  Save,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
 import type { Entry, EntryContext, EntryKind, EntrySummary, MapPin, Visibility } from '../types';
 import { api } from '../api';
+import { markdownToHtml } from '../markdown';
 import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
 import { EntrySidePanel, type SidePanelTab } from './EntrySidePanel';
+import { ParentTreeSelector } from './ParentTreeSelector';
 import { useDialog } from './DialogProvider';
 
 interface EntryWorkspaceProps {
@@ -27,6 +29,8 @@ interface EntryWorkspaceProps {
   entries: EntrySummary[];
   propertyKeys: string[];
   reloadNonce: number;
+  autoEditEntryId?: string | null;
+  onConsumeAutoEditEntry?: () => void;
   onEntriesChanged: () => Promise<void> | void;
   onPropertyKeysChanged: () => Promise<void> | void;
   onEntryDeleted: () => Promise<void> | void;
@@ -42,6 +46,8 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   entries,
   propertyKeys,
   reloadNonce,
+  autoEditEntryId,
+  onConsumeAutoEditEntry,
   onEntriesChanged,
   onPropertyKeysChanged,
   onEntryDeleted,
@@ -51,8 +57,10 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
 }) => {
   const { confirm, notify } = useDialog();
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null);
+  const [savedEntry, setSavedEntry] = useState<Entry | null>(null);
   const [entryContext, setEntryContext] = useState<EntryContext | null>(null);
   const [entryPins, setEntryPins] = useState<MapPin[]>([]);
+  const [isEditing, setIsEditing] = useState(false);
   const [savingEntry, setSavingEntry] = useState(false);
   const [dirtyEntry, setDirtyEntry] = useState(false);
   const [uploadingMap, setUploadingMap] = useState(false);
@@ -65,11 +73,17 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   const [propVal, setPropVal] = useState('');
 
   const mapUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const lastLoadedEntryIdRef = useRef<string | null>(null);
   const lastAutoSideEntryIdRef = useRef<string | null>(null);
   const userCollapsedSidePanelRef = useRef<boolean>(false);
   const loadReqIdRef = useRef<number>(0);
   const activeEntryRef = useRef<Entry | null>(null);
   activeEntryRef.current = activeEntry;
+  const autoEditEntryIdRef = useRef<string | null | undefined>(autoEditEntryId);
+  autoEditEntryIdRef.current = autoEditEntryId;
+  const onConsumeAutoEditEntryRef = useRef(onConsumeAutoEditEntry);
+  onConsumeAutoEditEntryRef.current = onConsumeAutoEditEntry;
 
   const {
     panelPct: sidePanelPct,
@@ -95,14 +109,53 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     });
   }, [propertyKeys]);
 
+  const titleLookup = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const e of entries) map[e.id] = e.title;
+    return map;
+  }, [entries]);
+
+  const renderedReadingHtml = useMemo(() => {
+    if (!activeEntry || isEditing) return '';
+    return markdownToHtml(activeEntry.content_md, titleLookup);
+  }, [activeEntry, isEditing, titleLookup]);
+
+  // Show live breadcrumb preview if parent is changed in Edit mode before saving
+  const displayedAncestors = useMemo(() => {
+    if (!activeEntry) return [];
+    const draftParent = activeEntry.parent_id || null;
+    const persistedParent = savedEntry?.parent_id || null;
+    if (!isEditing || draftParent === persistedParent) {
+      return entryContext?.ancestors || [];
+    }
+    const byId = new Map<string, EntrySummary>();
+    for (const e of entries) byId.set(e.id, e);
+
+    const chain: EntrySummary[] = [];
+    const visited = new Set<string>([activeEntry.id]);
+    let cur: string | null | undefined = draftParent;
+    while (cur && !visited.has(cur)) {
+      visited.add(cur);
+      const item = byId.get(cur);
+      if (!item) break;
+      chain.unshift(item);
+      cur = item.parent_id;
+    }
+    return chain;
+  }, [activeEntry, savedEntry, isEditing, entryContext, entries]);
+
   const loadActiveEntry = useCallback(async (entryId: string | null) => {
     const reqId = ++loadReqIdRef.current;
     if (!entryId) {
+      lastLoadedEntryIdRef.current = null;
       lastAutoSideEntryIdRef.current = null;
       setActiveEntry(null);
+      setSavedEntry(null);
       setEntryContext(null);
       setEntryPins([]);
       setDirtyEntry(false);
+      setIsEditing(false);
+      setDetailsOpen(false);
       setSidePanelOpen(false);
       return;
     }
@@ -114,10 +167,29 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
       const pins = entry.map_asset_id ? await api.listEntryPins(entry.id) : [];
       if (reqId !== loadReqIdRef.current) return;
 
+      const isNewSelection = lastLoadedEntryIdRef.current !== entry.id;
+      lastLoadedEntryIdRef.current = entry.id;
+
       setActiveEntry(entry);
+      setSavedEntry(entry);
       setEntryContext(ctx);
       setEntryPins(pins);
       setDirtyEntry(false);
+
+      if (isNewSelection) {
+        if (autoEditEntryIdRef.current === entry.id) {
+          setIsEditing(true);
+          setDetailsOpen(true);
+          onConsumeAutoEditEntryRef.current?.();
+          window.requestAnimationFrame(() => {
+            titleInputRef.current?.focus();
+            titleInputRef.current?.select();
+          });
+        } else {
+          setIsEditing(false);
+          setDetailsOpen(false);
+        }
+      }
 
       if (lastAutoSideEntryIdRef.current !== entry.id) {
         lastAutoSideEntryIdRef.current = entry.id;
@@ -129,10 +201,14 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
       }
     } catch {
       if (reqId !== loadReqIdRef.current) return;
+      lastLoadedEntryIdRef.current = null;
       setActiveEntry(null);
+      setSavedEntry(null);
       setEntryContext(null);
       setEntryPins([]);
       setDirtyEntry(false);
+      setIsEditing(false);
+      setDetailsOpen(false);
     }
   }, []);
 
@@ -149,40 +225,89 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     }
   }, [section]);
 
-  const handleSaveEntry = useCallback(async () => {
+  const handleEnterEditMode = useCallback(() => {
     if (!activeEntry) return;
-    setSavingEntry(true);
-    try {
-      const updated = await api.updateEntry(activeEntry.id, {
-        title: activeEntry.title,
-        kind: activeEntry.kind,
-        content_md: activeEntry.content_md,
-        properties: activeEntry.properties,
-        visibility: activeEntry.visibility,
-      });
-      setActiveEntry(updated);
-      setDirtyEntry(false);
-      await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Save failed', 'error');
-    } finally {
-      setSavingEntry(false);
-    }
-  }, [activeEntry, loadActiveEntry, notify, onEntriesChanged]);
+    setIsEditing(true);
+    setDetailsOpen(true);
+  }, [activeEntry]);
 
-  useSaveShortcut(Boolean(activeEntry && dirtyEntry && !savingEntry), () => {
-    void handleSaveEntry();
+  const handleSaveEntry = useCallback(
+    async (exitAfterSave = false): Promise<boolean> => {
+      if (!activeEntry) return false;
+      setSavingEntry(true);
+      try {
+        const draftParentId = activeEntry.parent_id || null;
+        const persistedParentId = savedEntry?.parent_id || null;
+        if (draftParentId !== persistedParentId) {
+          await api.moveEntry(activeEntry.id, draftParentId);
+        }
+
+        const updated = await api.updateEntry(activeEntry.id, {
+          title: activeEntry.title,
+          kind: activeEntry.kind,
+          content_md: activeEntry.content_md,
+          properties: activeEntry.properties,
+          visibility: activeEntry.visibility,
+        });
+        setActiveEntry(updated);
+        setSavedEntry(updated);
+        setDirtyEntry(false);
+        if (exitAfterSave) {
+          setIsEditing(false);
+          setDetailsOpen(false);
+        }
+        await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
+        return true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Save failed', 'error');
+        return false;
+      } finally {
+        setSavingEntry(false);
+      }
+    },
+    [activeEntry, savedEntry, loadActiveEntry, notify, onEntriesChanged]
+  );
+
+  const handleDoneEditing = useCallback(async () => {
+    if (!activeEntry || savingEntry) return;
+    if (dirtyEntry) {
+      await handleSaveEntry(true);
+    } else {
+      setIsEditing(false);
+      setDetailsOpen(false);
+    }
+  }, [activeEntry, savingEntry, dirtyEntry, handleSaveEntry]);
+
+  const handleCancelEditing = useCallback(async () => {
+    if (savingEntry) return;
+    if (dirtyEntry) {
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes?',
+        message: 'Your edits to this entry have not been saved yet.',
+        confirmLabel: 'Yes, Discard',
+        cancelLabel: 'No',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    if (savedEntry) {
+      setActiveEntry(savedEntry);
+    }
+    setDirtyEntry(false);
+    setIsEditing(false);
+    setDetailsOpen(false);
+  }, [confirm, dirtyEntry, savedEntry, savingEntry]);
+
+  useSaveShortcut(Boolean(activeEntry && isEditing && dirtyEntry && !savingEntry), () => {
+    void handleSaveEntry(false);
   });
 
-  const handleMoveParent = async (newParentId: string) => {
+  const handleChangeParent = (newParentId: string | null) => {
     if (!activeEntry) return;
-    try {
-      const updated = await api.moveEntry(activeEntry.id, newParentId || null);
-      setActiveEntry(updated);
-      await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Move failed', 'error');
-    }
+    const normalized = newParentId || null;
+    if ((activeEntry.parent_id || null) === normalized) return;
+    setActiveEntry({ ...activeEntry, parent_id: normalized });
+    setDirtyEntry(true);
   };
 
   const handleDeleteEntry = async () => {
@@ -199,11 +324,28 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     try {
       await api.deleteEntry(activeEntry.id);
       setDirtyEntry(false);
+      setIsEditing(false);
+      setDetailsOpen(false);
       await onEntryDeleted();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Delete failed', 'error');
     }
   };
+
+  const refreshContextAndPins = useCallback(async (entryId: string, hasMap: boolean) => {
+    const reqId = loadReqIdRef.current;
+    try {
+      const [ctx, pins] = await Promise.all([
+        api.getEntryContext(entryId),
+        hasMap ? api.listEntryPins(entryId) : Promise.resolve<MapPin[]>([]),
+      ]);
+      if (reqId !== loadReqIdRef.current || activeEntryRef.current?.id !== entryId) return;
+      setEntryContext(ctx);
+      setEntryPins(pins);
+    } catch {
+      // keep existing state if refresh fails transiently
+    }
+  }, []);
 
   const handleUploadMap = async (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
@@ -212,11 +354,23 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     setUploadingMap(true);
     try {
       const updated = await api.attachEntryMap(activeEntry.id, file);
-      setActiveEntry(updated);
+      setActiveEntry((prev) =>
+        prev && prev.id === updated.id
+          ? { ...prev, map_asset_id: updated.map_asset_id, map_asset: updated.map_asset }
+          : prev
+      );
+      setSavedEntry((prev) =>
+        prev && prev.id === updated.id
+          ? { ...prev, map_asset_id: updated.map_asset_id, map_asset: updated.map_asset }
+          : prev
+      );
       userCollapsedSidePanelRef.current = false;
       setSideTab('map');
       setSidePanelOpen(true);
-      await Promise.all([onEntriesChanged(), loadActiveEntry(updated.id)]);
+      await Promise.all([
+        onEntriesChanged(),
+        refreshContextAndPins(updated.id, Boolean(updated.map_asset_id)),
+      ]);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Map upload failed', 'error');
     } finally {
@@ -237,28 +391,27 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     if (!confirmed) return;
     try {
       await api.detachEntryMap(current.id);
-      await Promise.all([onEntriesChanged(), loadActiveEntry(current.id)]);
+      setActiveEntry((prev) =>
+        prev && prev.id === current.id
+          ? { ...prev, map_asset_id: null, map_asset: null }
+          : prev
+      );
+      setSavedEntry((prev) =>
+        prev && prev.id === current.id
+          ? { ...prev, map_asset_id: null, map_asset: null }
+          : prev
+      );
+      await Promise.all([onEntriesChanged(), refreshContextAndPins(current.id, false)]);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to remove map', 'error');
     }
-  }, [confirm, loadActiveEntry, notify, onEntriesChanged]);
+  }, [confirm, notify, onEntriesChanged, refreshContextAndPins]);
 
   const handlePinsChanged = useCallback(async () => {
     const current = activeEntryRef.current;
     if (!current) return;
-    const reqId = loadReqIdRef.current;
-    try {
-      const [ctx, pins] = await Promise.all([
-        api.getEntryContext(current.id),
-        current.map_asset_id ? api.listEntryPins(current.id) : Promise.resolve<MapPin[]>([]),
-      ]);
-      if (reqId !== loadReqIdRef.current || activeEntryRef.current?.id !== current.id) return;
-      setEntryContext(ctx);
-      setEntryPins(pins);
-    } catch {
-      // keep existing state if refresh fails transiently
-    }
-  }, []);
+    await refreshContextAndPins(current.id, Boolean(current.map_asset_id));
+  }, [refreshContextAndPins]);
 
   const handleAddProperty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -299,6 +452,17 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     setDirtyEntry(true);
   };
 
+  const handleReadingBodyClick = (ev: React.MouseEvent<HTMLDivElement>) => {
+    const target = ev.target as HTMLElement | null;
+    const linkEl = target?.closest?.('[data-wikilink-id]') as HTMLElement | null;
+    if (!linkEl) return;
+    const entryId = linkEl.getAttribute('data-wikilink-id');
+    if (entryId) {
+      ev.preventDefault();
+      onNavigateEntry(entryId);
+    }
+  };
+
   const toggleSidePanelTab = (tab: SidePanelTab) => {
     if (sidePanelOpen && sideTab === tab) {
       userCollapsedSidePanelRef.current = true;
@@ -319,6 +483,11 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     mapUploadInputRef.current?.click();
   }, []);
 
+  const sortedProperties = useMemo(() => {
+    if (!activeEntry) return [];
+    return Object.entries(activeEntry.properties || {}).sort(([a], [b]) => a.localeCompare(b));
+  }, [activeEntry]);
+
   return (
     <div ref={globalStageRef} className="global-stage">
       <main className="workspace">
@@ -328,7 +497,7 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
             <div className="entry-header-bar">
               <div className="entry-header-left">
                 <nav className="breadcrumbs" style={{ marginBottom: 0 }} aria-label="Entry hierarchy">
-                  {entryContext?.ancestors.map((anc) => (
+                  {displayedAncestors.map((anc) => (
                     <React.Fragment key={anc.id}>
                       <button type="button" onClick={() => onNavigateEntry(anc.id)}>
                         {anc.title}
@@ -341,49 +510,69 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
                   </span>
                 </nav>
 
-                <button
-                  type="button"
-                  className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
-                  onClick={() => setDetailsOpen((o) => !o)}
-                  title="Toggle metadata and properties"
-                >
-                  <SlidersHorizontal size={12} />
-                  Details
-                  {Object.keys(activeEntry.properties || {}).length > 0 && (
-                    <span className="muted" style={{ fontSize: 11 }}>
-                      ({Object.keys(activeEntry.properties).length})
-                    </span>
-                  )}
-                  {detailsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                </button>
+                {isEditing && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
+                    onClick={() => setDetailsOpen((o) => !o)}
+                    title="Toggle metadata, hierarchy, and properties"
+                  >
+                    <SlidersHorizontal size={12} />
+                    Details
+                    {sortedProperties.length > 0 && (
+                      <span className="muted" style={{ fontSize: 11 }}>
+                        ({sortedProperties.length})
+                      </span>
+                    )}
+                    {detailsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                )}
               </div>
 
               <div className="entry-header-right">
-                {savingEntry ? (
-                  <span className="save-status">Saving...</span>
-                ) : dirtyEntry ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void handleSaveEntry()}
-                    title="Save changes (Ctrl/Cmd+S)"
-                  >
-                    <Save size={13} /> Save
-                  </button>
+                {isEditing ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={savingEntry}
+                      onClick={() => void handleCancelEditing()}
+                      title="Discard edits and return to reading view"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savingEntry}
+                      onClick={() => void handleDoneEditing()}
+                      title={dirtyEntry ? 'Save changes and finish editing (Ctrl/Cmd+S to save in place)' : 'Finish editing'}
+                    >
+                      <Check size={13} />
+                      {savingEntry ? 'Saving...' : 'Done'}
+                    </button>
+                  </>
                 ) : (
-                  <span className="save-status saved" title="All changes saved">
-                    <Check size={13} /> Saved
-                  </span>
-                )}
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleEnterEditMode}
+                      title="Edit this entry"
+                    >
+                      <Pencil size={13} /> Edit
+                    </button>
 
-                <a
-                  className="btn btn-sm"
-                  href={api.entryPdfUrl(activeEntry.id)}
-                  style={{ textDecoration: 'none' }}
-                  title="Download print-ready A4 PDF of this entry"
-                >
-                  <FileDown size={13} /> PDF
-                </a>
+                    <a
+                      className="btn btn-sm"
+                      href={api.entryPdfUrl(activeEntry.id)}
+                      style={{ textDecoration: 'none' }}
+                      title="Download print-ready A4 PDF of this entry"
+                    >
+                      <FileDown size={13} /> PDF
+                    </a>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -434,78 +623,81 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Inline-Editable Document Title */}
-            <input
-              className="entry-title-input"
-              value={activeEntry.title}
-              onChange={(e) => {
-                setActiveEntry({ ...activeEntry, title: e.target.value });
-                setDirtyEntry(true);
-              }}
-              placeholder="Entry Title..."
-            />
+            {/* Document Title: Static heading in View mode, editable input in Edit mode */}
+            {isEditing ? (
+              <input
+                ref={titleInputRef}
+                className="entry-title-input"
+                value={activeEntry.title}
+                onChange={(e) => {
+                  setActiveEntry({ ...activeEntry, title: e.target.value });
+                  setDirtyEntry(true);
+                }}
+                placeholder="Entry Title..."
+              />
+            ) : (
+              <h1 className="entry-title-display">{activeEntry.title || 'Untitled'}</h1>
+            )}
 
-            {/* Slim Inline Metadata Summary when Details Drawer is Collapsed */}
-            {!detailsOpen && (
+            {/* Slim Inline Metadata Summary (always shown in View mode, or in Edit mode when Details is collapsed) */}
+            {(!isEditing || !detailsOpen) && (
               <div className="entry-summary-strip">
                 <span className={`kind-badge kind-${activeEntry.kind}`}>{activeEntry.kind}</span>
                 <span className="entry-summary-tag">{activeEntry.visibility}</span>
-                {Object.entries(activeEntry.properties || {})
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([k, v]) => (
-                    <span key={k} className="entry-summary-tag">
-                      <strong>{k}:</strong> {v}
-                    </span>
-                  ))}
+                {sortedProperties.map(([k, v]) => (
+                  <span key={k} className="entry-summary-tag">
+                    <strong>{k}:</strong> {v}
+                  </span>
+                ))}
               </div>
             )}
 
-            {/* Collapsible Metadata & Properties Drawer */}
-            {detailsOpen && (
+            {/* Collapsible Metadata, Hierarchy & Properties Drawer (Edit mode) */}
+            {isEditing && detailsOpen && (
               <div className="details-drawer">
-                <div className="details-meta-row">
-                  <select
-                    className="meta-select"
-                    value={activeEntry.kind}
-                    onChange={(e) => {
-                      setActiveEntry({ ...activeEntry, kind: e.target.value as EntryKind });
-                      setDirtyEntry(true);
-                    }}
-                  >
-                    <option value="lore">Lore</option>
-                    <option value="location">Location</option>
-                    <option value="character">Character</option>
-                    <option value="objective">Objective</option>
-                    <option value="other">Other</option>
-                  </select>
+                <div className="details-meta-grid">
+                  <div className="details-field details-field-parent">
+                    <span className="details-field-label">Parent Hierarchy</span>
+                    <ParentTreeSelector
+                      entries={entries}
+                      value={activeEntry.parent_id || null}
+                      excludeEntryId={activeEntry.id}
+                      onChange={handleChangeParent}
+                    />
+                  </div>
 
-                  <select
-                    className="meta-select"
-                    value={activeEntry.visibility}
-                    onChange={(e) => {
-                      setActiveEntry({ ...activeEntry, visibility: e.target.value as Visibility });
-                      setDirtyEntry(true);
-                    }}
-                  >
-                    <option value="private">Private</option>
-                    <option value="shared">Shared (Player-Ready)</option>
-                  </select>
+                  <label className="details-field">
+                    <span className="details-field-label">Kind</span>
+                    <select
+                      className="meta-select"
+                      value={activeEntry.kind}
+                      onChange={(e) => {
+                        setActiveEntry({ ...activeEntry, kind: e.target.value as EntryKind });
+                        setDirtyEntry(true);
+                      }}
+                    >
+                      <option value="lore">Lore</option>
+                      <option value="location">Location</option>
+                      <option value="character">Character</option>
+                      <option value="objective">Objective</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
 
-                  <select
-                    className="meta-select"
-                    value={activeEntry.parent_id || ''}
-                    onChange={(e) => void handleMoveParent(e.target.value)}
-                    title="Parent Entry"
-                  >
-                    <option value="">Parent: Root</option>
-                    {entries
-                      .filter((e) => e.id !== activeEntry.id)
-                      .map((e) => (
-                        <option key={e.id} value={e.id}>
-                          Parent: {e.title}
-                        </option>
-                      ))}
-                  </select>
+                  <label className="details-field">
+                    <span className="details-field-label">Visibility</span>
+                    <select
+                      className="meta-select"
+                      value={activeEntry.visibility}
+                      onChange={(e) => {
+                        setActiveEntry({ ...activeEntry, visibility: e.target.value as Visibility });
+                        setDirtyEntry(true);
+                      }}
+                    >
+                      <option value="private">Private</option>
+                      <option value="shared">Shared (Player-Ready)</option>
+                    </select>
+                  </label>
                 </div>
 
                 <div>
@@ -548,42 +740,61 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
                       <Plus size={12} /> Set
                     </button>
                   </form>
-                  {Object.keys(activeEntry.properties || {}).length > 0 && (
+                  {sortedProperties.length > 0 && (
                     <div className="props-grid">
-                      {Object.entries(activeEntry.properties)
-                        .sort(([a], [b]) => a.localeCompare(b))
-                        .map(([k, v]) => (
-                          <span key={k} className="prop-chip">
-                            <strong>{k}:</strong> {v}
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
-                              style={{ padding: 0, border: 'none' }}
-                              onClick={() => handleRemoveProperty(k)}
-                              title="Remove property"
-                            >
-                              <X size={12} />
-                            </button>
-                          </span>
-                        ))}
+                      {sortedProperties.map(([k, v]) => (
+                        <span key={k} className="prop-chip">
+                          <strong>{k}:</strong> {v}
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ padding: 0, border: 'none' }}
+                            onClick={() => handleRemoveProperty(k)}
+                            title="Remove property"
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
                     </div>
                   )}
                 </div>
               </div>
             )}
 
-            {/* Centered Rich Tiptap Editor with [[ Autocomplete */}
-            <WikiEditor
-              docKey={activeEntry.id}
-              worldId={worldId}
-              value={activeEntry.content_md}
-              entries={entries}
-              onChange={(md) => {
-                setActiveEntry((prev) => (prev ? { ...prev, content_md: md } : prev));
-                setDirtyEntry(true);
-              }}
-              onNavigateEntry={onNavigateEntry}
-            />
+            {/* Read-only Article View vs Rich Tiptap Editor */}
+            {isEditing ? (
+              <WikiEditor
+                docKey={activeEntry.id}
+                worldId={worldId}
+                value={activeEntry.content_md}
+                entries={entries}
+                onChange={(md) => {
+                  setActiveEntry((prev) => (prev ? { ...prev, content_md: md } : prev));
+                  setDirtyEntry(true);
+                }}
+                onNavigateEntry={onNavigateEntry}
+              />
+            ) : activeEntry.content_md.trim() ? (
+              <div
+                className="entry-reading-body"
+                onClick={handleReadingBodyClick}
+                dangerouslySetInnerHTML={{ __html: renderedReadingHtml }}
+              />
+            ) : (
+              <div className="entry-reading-empty">
+                <p className="muted" style={{ margin: 0 }}>
+                  This entry has no content yet.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleEnterEditMode}
+                >
+                  <Pencil size={12} /> Start writing
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div style={{ textAlign: 'center', paddingTop: 80 }}>
