@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
@@ -16,10 +17,11 @@ import {
 import type { Entry, EntryContext, EntryKind, EntrySummary, MapPin, Visibility } from '../types';
 import { api } from '../api';
 import { markdownToHtml } from '../markdown';
-import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
+import { useSaveShortcut, useSplitResize, useViewportMode } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
 import { EntrySidePanel, type SidePanelTab } from './EntrySidePanel';
 import { ParentTreeSelector } from './ParentTreeSelector';
+import { ActionMenu, type ActionMenuItem } from './ActionMenu';
 import { useDialog } from './DialogProvider';
 
 interface EntryWorkspaceProps {
@@ -30,13 +32,16 @@ interface EntryWorkspaceProps {
   propertyKeys: string[];
   reloadNonce: number;
   autoEditEntryId?: string | null;
+  openMapTrigger?: number;
   onConsumeAutoEditEntry?: () => void;
+  onCreateChildEntry?: (parentId: string) => void;
   onEntriesChanged: () => Promise<void> | void;
   onPropertyKeysChanged: () => Promise<void> | void;
   onEntryDeleted: () => Promise<void> | void;
   onNavigateEntry: (entryId: string) => void;
   onOpenJournal: (journalId: string) => void;
   onDirtyChange: (dirty: boolean) => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
@@ -47,15 +52,21 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   propertyKeys,
   reloadNonce,
   autoEditEntryId,
+  openMapTrigger = 0,
   onConsumeAutoEditEntry,
+  onCreateChildEntry,
   onEntriesChanged,
   onPropertyKeysChanged,
   onEntryDeleted,
   onNavigateEntry,
   onOpenJournal,
   onDirtyChange,
+  onEditingChange,
 }) => {
   const { confirm, notify } = useDialog();
+  const viewport = useViewportMode();
+  const isCompactRef = useRef(viewport.isCompact);
+  isCompactRef.current = viewport.isCompact;
   const [activeEntry, setActiveEntry] = useState<Entry | null>(null);
   const [savedEntry, setSavedEntry] = useState<Entry | null>(null);
   const [entryContext, setEntryContext] = useState<EntryContext | null>(null);
@@ -100,6 +111,33 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
   useEffect(() => {
     return () => onDirtyChange(false);
   }, [onDirtyChange]);
+
+  useEffect(() => {
+    onEditingChange?.(isEditing);
+  }, [isEditing, onEditingChange]);
+
+  useEffect(() => {
+    return () => onEditingChange?.(false);
+  }, [onEditingChange]);
+
+  // Close side panel automatically when transitioning from desktop to compact viewport
+  const prevCompactRef = useRef(viewport.isCompact);
+  useEffect(() => {
+    if (!prevCompactRef.current && viewport.isCompact) {
+      setSidePanelOpen(false);
+    }
+    prevCompactRef.current = viewport.isCompact;
+  }, [viewport.isCompact]);
+
+  // Close compact side sheet on Escape key
+  useEffect(() => {
+    if (!viewport.isCompact || !sidePanelOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidePanelOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewport.isCompact, sidePanelOpen]);
 
   // Keep property selector synced with available world property keys
   useEffect(() => {
@@ -195,7 +233,7 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
         lastAutoSideEntryIdRef.current = entry.id;
         const hasDirectMap = Boolean(entry.map_asset_id);
         setSideTab(hasDirectMap ? 'map' : 'related');
-        if (!userCollapsedSidePanelRef.current) {
+        if (!isCompactRef.current && !userCollapsedSidePanelRef.current) {
           setSidePanelOpen(true);
         }
       }
@@ -216,14 +254,24 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     void loadActiveEntry(selectedEntryId);
   }, [selectedEntryId, reloadNonce, loadActiveEntry]);
 
-  // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab
+  // Open the collapsible Map panel automatically when browsing from the Maps sidebar tab on desktop
   useEffect(() => {
-    if (section === 'maps') {
+    if (section === 'maps' && !viewport.isCompact) {
       userCollapsedSidePanelRef.current = false;
       setSideTab('map');
       setSidePanelOpen(true);
     }
-  }, [section]);
+  }, [section, viewport.isCompact]);
+
+  // Explicit request from mobile Maps directory to open the Map sheet directly
+  const lastOpenMapTriggerRef = useRef(openMapTrigger);
+  useEffect(() => {
+    if (openMapTrigger > lastOpenMapTriggerRef.current) {
+      lastOpenMapTriggerRef.current = openMapTrigger;
+      setSideTab('map');
+      setSidePanelOpen(true);
+    }
+  }, [openMapTrigger]);
 
   const handleEnterEditMode = useCallback(() => {
     if (!activeEntry) return;
@@ -465,19 +513,41 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
 
   const toggleSidePanelTab = (tab: SidePanelTab) => {
     if (sidePanelOpen && sideTab === tab) {
-      userCollapsedSidePanelRef.current = true;
+      if (!viewport.isCompact) {
+        userCollapsedSidePanelRef.current = true;
+      }
       setSidePanelOpen(false);
     } else {
-      userCollapsedSidePanelRef.current = false;
+      if (!viewport.isCompact) {
+        userCollapsedSidePanelRef.current = false;
+      }
       setSideTab(tab);
       setSidePanelOpen(true);
     }
   };
 
   const closeSidePanel = useCallback(() => {
-    userCollapsedSidePanelRef.current = true;
+    if (!isCompactRef.current) {
+      userCollapsedSidePanelRef.current = true;
+    }
     setSidePanelOpen(false);
   }, []);
+
+  const handleSideNavigateEntry = useCallback(
+    (entryId: string) => {
+      if (isCompactRef.current) setSidePanelOpen(false);
+      onNavigateEntry(entryId);
+    },
+    [onNavigateEntry]
+  );
+
+  const handleSideOpenJournal = useCallback(
+    (journalId: string) => {
+      if (isCompactRef.current) setSidePanelOpen(false);
+      onOpenJournal(journalId);
+    },
+    [onOpenJournal]
+  );
 
   const requestUploadMap = useCallback(() => {
     mapUploadInputRef.current?.click();
@@ -496,21 +566,37 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
             {/* Compact Entry Action Bar */}
             <div className="entry-header-bar">
               <div className="entry-header-left">
-                <nav className="breadcrumbs" style={{ marginBottom: 0 }} aria-label="Entry hierarchy">
-                  {displayedAncestors.map((anc) => (
-                    <React.Fragment key={anc.id}>
-                      <button type="button" onClick={() => onNavigateEntry(anc.id)}>
-                        {anc.title}
-                      </button>
-                      <ChevronRight size={12} />
-                    </React.Fragment>
-                  ))}
-                  <span style={{ color: 'var(--text)', fontWeight: 600 }}>
-                    {activeEntry.title || 'Untitled'}
-                  </span>
-                </nav>
+                {viewport.isPhone ? (
+                  displayedAncestors.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm mobile-parent-chip"
+                      onClick={() => onNavigateEntry(displayedAncestors[displayedAncestors.length - 1].id)}
+                      title={`Go to parent: ${displayedAncestors[displayedAncestors.length - 1].title}`}
+                    >
+                      <ArrowLeft size={13} />
+                      <span>{displayedAncestors[displayedAncestors.length - 1].title}</span>
+                    </button>
+                  ) : (
+                    <span className={`kind-badge kind-${activeEntry.kind}`}>{activeEntry.kind}</span>
+                  )
+                ) : (
+                  <nav className="breadcrumbs" style={{ marginBottom: 0 }} aria-label="Entry hierarchy">
+                    {displayedAncestors.map((anc) => (
+                      <React.Fragment key={anc.id}>
+                        <button type="button" onClick={() => onNavigateEntry(anc.id)}>
+                          {anc.title}
+                        </button>
+                        <ChevronRight size={12} />
+                      </React.Fragment>
+                    ))}
+                    <span style={{ color: 'var(--text)', fontWeight: 600 }}>
+                      {activeEntry.title || 'Untitled'}
+                    </span>
+                  </nav>
+                )}
 
-                {isEditing && (
+                {isEditing && !viewport.isPhone && (
                   <button
                     type="button"
                     className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
@@ -532,6 +618,17 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
               <div className="entry-header-right">
                 {isEditing ? (
                   <>
+                    {viewport.isPhone && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
+                        onClick={() => setDetailsOpen((o) => !o)}
+                        title="Toggle metadata, hierarchy, and properties"
+                      >
+                        <SlidersHorizontal size={13} />
+                        Details
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -563,63 +660,102 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
                       <Pencil size={13} /> Edit
                     </button>
 
-                    <a
-                      className="btn btn-sm"
-                      href={api.entryPdfUrl(activeEntry.id)}
-                      style={{ textDecoration: 'none' }}
-                      title="Download print-ready A4 PDF of this entry"
-                    >
-                      <FileDown size={13} /> PDF
-                    </a>
+                    {!viewport.isPhone && (
+                      <a
+                        className="btn btn-sm"
+                        href={api.entryPdfUrl(activeEntry.id)}
+                        style={{ textDecoration: 'none' }}
+                        title="Download print-ready A4 PDF of this entry"
+                      >
+                        <FileDown size={13} /> PDF
+                      </a>
+                    )}
                   </>
                 )}
 
-                <button
-                  type="button"
-                  className="btn btn-icon btn-danger"
-                  onClick={() => void handleDeleteEntry()}
-                  title="Delete Entry"
-                  aria-label="Delete Entry"
-                >
-                  <Trash2 size={14} />
-                </button>
+                {!viewport.isPhone && (
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-danger"
+                    onClick={() => void handleDeleteEntry()}
+                    title="Delete Entry"
+                    aria-label="Delete Entry"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  className={`btn btn-sm ${sidePanelOpen && sideTab === 'map' ? 'btn-active-accent' : ''}`}
-                  onClick={() => toggleSidePanelTab('map')}
-                  title={sidePanelOpen && sideTab === 'map' ? 'Collapse Map Panel' : 'Open Map Panel'}
-                >
-                  <MapIcon size={13} />
-                  Map
-                  {(() => {
-                    const count = activeEntry.map_asset
-                      ? entryPins.length
-                      : entryContext?.applicable_map?.pins.length || 0;
-                    return count > 0 ? (
-                      <span style={{ fontSize: 11, opacity: 0.8 }}>({count})</span>
-                    ) : null;
-                  })()}
-                </button>
+                {(!viewport.isPhone || !isEditing) && (
+                  <>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${sidePanelOpen && sideTab === 'map' ? 'btn-active-accent' : ''}`}
+                      onClick={() => toggleSidePanelTab('map')}
+                      title={sidePanelOpen && sideTab === 'map' ? 'Collapse Map Panel' : 'Open Map Panel'}
+                    >
+                      <MapIcon size={13} />
+                      {!viewport.isPhone && 'Map'}
+                      {(() => {
+                        const count = activeEntry.map_asset
+                          ? entryPins.length
+                          : entryContext?.applicable_map?.pins.length || 0;
+                        return count > 0 ? (
+                          <span style={{ fontSize: 11, opacity: 0.8 }}>({count})</span>
+                        ) : null;
+                      })()}
+                    </button>
 
-                <button
-                  type="button"
-                  className={`btn btn-sm ${sidePanelOpen && sideTab === 'related' ? 'btn-active-accent' : ''}`}
-                  onClick={() => toggleSidePanelTab('related')}
-                  title={sidePanelOpen && sideTab === 'related' ? 'Collapse Related Web' : 'Open Related Web'}
-                >
-                  <Network size={13} />
-                  Related
-                  {entryContext && (
-                    <span style={{ fontSize: 11, opacity: 0.8 }}>
-                      ({entryContext.ancestors.length +
-                        entryContext.children.length +
-                        entryContext.outgoing_links.length +
-                        entryContext.backlinks.length +
-                        entryContext.journal_mentions.length})
-                    </span>
-                  )}
-                </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${sidePanelOpen && sideTab === 'related' ? 'btn-active-accent' : ''}`}
+                      onClick={() => toggleSidePanelTab('related')}
+                      title={sidePanelOpen && sideTab === 'related' ? 'Collapse Related Web' : 'Open Related Web'}
+                    >
+                      <Network size={13} />
+                      {!viewport.isPhone && 'Related'}
+                      {entryContext && (
+                        <span style={{ fontSize: 11, opacity: 0.8 }}>
+                          ({entryContext.ancestors.length +
+                            entryContext.children.length +
+                            entryContext.outgoing_links.length +
+                            entryContext.backlinks.length +
+                            entryContext.journal_mentions.length})
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
+
+                {viewport.isPhone && !isEditing && (
+                  <ActionMenu
+                    label="Entry actions"
+                    items={[
+                      ...(onCreateChildEntry
+                        ? [
+                            {
+                              id: 'add-child',
+                              label: 'Add Child Entry',
+                              icon: <Plus size={15} />,
+                              onSelect: () => onCreateChildEntry(activeEntry.id),
+                            } as ActionMenuItem,
+                          ]
+                        : []),
+                      {
+                        id: 'export-pdf',
+                        label: 'Export PDF',
+                        icon: <FileDown size={15} />,
+                        href: api.entryPdfUrl(activeEntry.id),
+                      },
+                      {
+                        id: 'delete-entry',
+                        label: 'Delete Entry',
+                        icon: <Trash2 size={15} />,
+                        danger: true,
+                        onSelect: () => void handleDeleteEntry(),
+                      },
+                    ]}
+                  />
+                )}
               </div>
             </div>
 
@@ -813,19 +949,30 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
         onChange={handleUploadMap}
       />
 
-      {/* Collapsible & Draggable Right-Hand Panel: Map | Related Web */}
+      {/* Collapsible & Draggable Right-Hand Panel (Desktop) / Overlay Sheet (Phone & Tablet) */}
       {sidePanelOpen && activeEntry && (
         <>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize editor and side panel"
-            className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
-            onMouseDown={startSidePanelResize}
-            onDoubleClick={resetSidePanelPct}
-            title="Drag to resize • Double-click to reset"
-          />
-          <aside className="global-map-panel" style={{ flexBasis: `${sidePanelPct}%` }}>
+          {viewport.isCompact ? (
+            <div
+              className="side-sheet-backdrop"
+              onClick={closeSidePanel}
+              aria-hidden="true"
+            />
+          ) : (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor and side panel"
+              className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
+              onMouseDown={startSidePanelResize}
+              onDoubleClick={resetSidePanelPct}
+              title="Drag to resize • Double-click to reset"
+            />
+          )}
+          <aside
+            className={`global-map-panel ${viewport.isCompact ? 'side-panel-sheet' : ''}`}
+            style={viewport.isCompact ? undefined : { flexBasis: `${sidePanelPct}%` }}
+          >
             <EntrySidePanel
               worldId={worldId}
               entry={activeEntry}
@@ -834,14 +981,15 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
               entryPins={entryPins}
               activeTab={sideTab}
               uploadingMap={uploadingMap}
+              isCompact={viewport.isCompact}
               onChangeTab={setSideTab}
               onClose={closeSidePanel}
               onRequestUploadMap={requestUploadMap}
               onDetachMap={() => void handleDetachMap()}
               onPinsChanged={handlePinsChanged}
               onEntryCreated={() => void onEntriesChanged()}
-              onNavigateEntry={onNavigateEntry}
-              onOpenJournal={onOpenJournal}
+              onNavigateEntry={handleSideNavigateEntry}
+              onOpenJournal={handleSideOpenJournal}
             />
           </aside>
         </>

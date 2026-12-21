@@ -14,12 +14,14 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { EntrySummary, Journal, Visibility } from '../types';
 import { api } from '../api';
 import { extractWikilinkIds, markdownToHtml, stripMarkdownExcerpt } from '../markdown';
-import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
+import { useSaveShortcut, useSplitResize, useViewportMode } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
+import { ActionMenu } from './ActionMenu';
 import { useDialog } from './DialogProvider';
 
 interface JournalViewProps {
@@ -30,6 +32,7 @@ interface JournalViewProps {
   onNavigateEntry: (entryId: string) => void;
   onJournalsMutated: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export const JournalView: React.FC<JournalViewProps> = ({
@@ -40,8 +43,12 @@ export const JournalView: React.FC<JournalViewProps> = ({
   onNavigateEntry,
   onJournalsMutated,
   onDirtyChange,
+  onEditingChange,
 }) => {
   const { confirm, notify } = useDialog();
+  const viewport = useViewportMode();
+  const isCompactRef = useRef(viewport.isCompact);
+  isCompactRef.current = viewport.isCompact;
   const [journals, setJournals] = useState<Journal[]>([]);
   const [order, setOrder] = useState<'desc' | 'asc'>('desc');
   const [active, setActive] = useState<Journal | null>(null);
@@ -75,6 +82,32 @@ export const JournalView: React.FC<JournalViewProps> = ({
   useEffect(() => {
     return () => onDirtyChange?.(false);
   }, [onDirtyChange]);
+
+  useEffect(() => {
+    onEditingChange?.(isEditing);
+  }, [isEditing, onEditingChange]);
+
+  useEffect(() => {
+    return () => onEditingChange?.(false);
+  }, [onEditingChange]);
+
+  // Close compact references sheet on Escape or desktop->compact transition
+  const prevCompactRef = useRef(viewport.isCompact);
+  useEffect(() => {
+    if (!prevCompactRef.current && viewport.isCompact) {
+      setRefsOpen(false);
+    }
+    prevCompactRef.current = viewport.isCompact;
+  }, [viewport.isCompact]);
+
+  useEffect(() => {
+    if (!viewport.isCompact || !refsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRefsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewport.isCompact, refsOpen]);
 
   const titleLookup = useMemo(() => {
     const map: Record<string, string> = {};
@@ -196,7 +229,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
     return ordered;
   }, [active, entries]);
 
-  // Auto-open References panel when opening a journal that has references (like maps on wiki entries)
+  // Auto-open References panel on desktop when opening a journal that has references
   useEffect(() => {
     if (!active) {
       lastAutoJournalIdRef.current = null;
@@ -205,7 +238,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
     }
     if (lastAutoJournalIdRef.current !== active.id) {
       lastAutoJournalIdRef.current = active.id;
-      setRefsOpen((active.mentions?.length || 0) > 0);
+      setRefsOpen(!isCompactRef.current && (active.mentions?.length || 0) > 0);
     }
   }, [active]);
 
@@ -356,11 +389,13 @@ export const JournalView: React.FC<JournalViewProps> = ({
                   className="btn btn-sm"
                   onClick={() => void handleBackToList()}
                 >
-                  <ArrowLeft size={13} /> All Sessions
+                  <ArrowLeft size={13} /> {viewport.isPhone ? 'Sessions' : 'All Sessions'}
                 </button>
-                <span className="pill active">Session #{active.session_num}</span>
+                <span className="pill active">
+                  {viewport.isPhone ? `#${active.session_num}` : `Session #${active.session_num}`}
+                </span>
 
-                {isEditing && (
+                {isEditing && !viewport.isPhone && (
                   <button
                     type="button"
                     className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
@@ -377,6 +412,17 @@ export const JournalView: React.FC<JournalViewProps> = ({
               <div className="entry-header-right">
                 {isEditing ? (
                   <>
+                    {viewport.isPhone && (
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
+                        onClick={() => setDetailsOpen((o) => !o)}
+                        title="Toggle session details"
+                      >
+                        <SlidersHorizontal size={13} />
+                        Details
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -412,40 +458,68 @@ export const JournalView: React.FC<JournalViewProps> = ({
                       <Pencil size={13} /> Edit
                     </button>
 
-                    <a
-                      className="btn btn-sm"
-                      href={api.journalPdfUrl(active.id)}
-                      style={{ textDecoration: 'none' }}
-                      title="Download print-ready PDF of this session recap"
-                    >
-                      <FileDown size={13} /> PDF
-                    </a>
+                    {!viewport.isPhone && (
+                      <a
+                        className="btn btn-sm"
+                        href={api.journalPdfUrl(active.id)}
+                        style={{ textDecoration: 'none' }}
+                        title="Download print-ready PDF of this session recap"
+                      >
+                        <FileDown size={13} /> PDF
+                      </a>
+                    )}
                   </>
                 )}
 
-                <button
-                  type="button"
-                  className="btn btn-icon btn-danger"
-                  onClick={() => void handleDelete(active)}
-                  title="Delete Session"
-                  aria-label="Delete Session"
-                >
-                  <Trash2 size={14} />
-                </button>
+                {!viewport.isPhone && (
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-danger"
+                    onClick={() => void handleDelete(active)}
+                    title="Delete Session"
+                    aria-label="Delete Session"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  className={`btn btn-sm ${refsOpen ? 'btn-active-accent' : ''}`}
-                  onClick={() => setRefsOpen((open) => !open)}
-                  title={refsOpen ? 'Collapse References Panel' : 'Open References Panel'}
-                >
-                  {refsOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />}
-                  <Link2 size={13} />
-                  References
-                  {referencedEntries.length > 0 && (
-                    <span style={{ fontSize: 11, opacity: 0.8 }}>({referencedEntries.length})</span>
-                  )}
-                </button>
+                {(!viewport.isPhone || !isEditing) && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${refsOpen ? 'btn-active-accent' : ''}`}
+                    onClick={() => setRefsOpen((open) => !open)}
+                    title={refsOpen ? 'Collapse References Panel' : 'Open References Panel'}
+                  >
+                    {!viewport.isPhone &&
+                      (refsOpen ? <PanelRightClose size={13} /> : <PanelRightOpen size={13} />)}
+                    <Link2 size={13} />
+                    {!viewport.isPhone && 'References'}
+                    {referencedEntries.length > 0 && (
+                      <span style={{ fontSize: 11, opacity: 0.8 }}>({referencedEntries.length})</span>
+                    )}
+                  </button>
+                )}
+
+                {viewport.isPhone && !isEditing && (
+                  <ActionMenu
+                    label="Session actions"
+                    items={[
+                      {
+                        id: 'export-pdf',
+                        label: 'Export PDF',
+                        icon: <FileDown size={15} />,
+                        href: api.journalPdfUrl(active.id),
+                      },
+                      {
+                        id: 'delete-session',
+                        label: 'Delete Session',
+                        icon: <Trash2 size={15} />,
+                        danger: true,
+                        onSelect: () => void handleDelete(active),
+                      },
+                    ]}
+                  />
+                )}
               </div>
             </div>
 
@@ -580,19 +654,30 @@ export const JournalView: React.FC<JournalViewProps> = ({
           </div>
         </main>
 
-        {/* Collapsible & Draggable Right-Hand References Panel (matches Current View Related Web) */}
+        {/* Collapsible & Draggable Right-Hand References Panel (Desktop) / Overlay Sheet (Compact) */}
         {refsOpen && (
           <>
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize journal editor and references panel"
-              className={`split-resizer ${draggingRefs ? 'dragging' : ''}`}
-              onMouseDown={startResizeRefs}
-              onDoubleClick={resetRefsPanelPct}
-              title="Drag to resize • Double-click to reset"
-            />
-            <aside className="global-map-panel journal-refs-panel" style={{ flexBasis: `${refsPanelPct}%` }}>
+            {viewport.isCompact ? (
+              <div
+                className="side-sheet-backdrop"
+                onClick={() => setRefsOpen(false)}
+                aria-hidden="true"
+              />
+            ) : (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize journal editor and references panel"
+                className={`split-resizer ${draggingRefs ? 'dragging' : ''}`}
+                onMouseDown={startResizeRefs}
+                onDoubleClick={resetRefsPanelPct}
+                title="Drag to resize • Double-click to reset"
+              />
+            )}
+            <aside
+              className={`global-map-panel journal-refs-panel ${viewport.isCompact ? 'side-panel-sheet' : ''}`}
+              style={viewport.isCompact ? undefined : { flexBasis: `${refsPanelPct}%` }}
+            >
               <div className="global-map-panel-bar">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
                   <Link2 size={14} style={{ color: 'var(--accent)' }} />
@@ -602,10 +687,10 @@ export const JournalView: React.FC<JournalViewProps> = ({
                   type="button"
                   className="btn btn-icon btn-ghost"
                   onClick={() => setRefsOpen(false)}
-                  title="Collapse References Panel"
-                  aria-label="Collapse References Panel"
+                  title={viewport.isCompact ? 'Close References' : 'Collapse References Panel'}
+                  aria-label={viewport.isCompact ? 'Close References' : 'Collapse References Panel'}
                 >
-                  <PanelRightClose size={15} />
+                  {viewport.isCompact ? <X size={18} /> : <PanelRightClose size={15} />}
                 </button>
               </div>
 
@@ -627,7 +712,10 @@ export const JournalView: React.FC<JournalViewProps> = ({
                               key={item.id}
                               type="button"
                               className="related-item"
-                              onClick={() => onNavigateEntry(item.id)}
+                              onClick={() => {
+                                if (viewport.isCompact) setRefsOpen(false);
+                                onNavigateEntry(item.id);
+                              }}
                             >
                               <div className="related-item-row">
                                 <strong>{item.title}</strong>

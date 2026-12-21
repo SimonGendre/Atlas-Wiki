@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   BookOpen,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Compass,
   Globe2,
   Home,
   LogOut,
@@ -43,6 +44,11 @@ interface WikiTreeSidebarProps {
   themeMode: ThemeMode;
   authDisabled: boolean;
   profile: ProfileSettings;
+  isCompact: boolean;
+  isPhone: boolean;
+  drawerOpen: boolean;
+  onCloseDrawer: () => void;
+  onOpenCreateWorld: () => void;
   onSelectSection: (section: SectionMode) => void;
   onSelectEntry: (entryId: string) => void;
   onSelectJournal: (journalId: string | null) => void;
@@ -63,6 +69,11 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
   themeMode,
   authDisabled,
   profile,
+  isCompact,
+  isPhone,
+  drawerOpen,
+  onCloseDrawer,
+  onOpenCreateWorld,
   onSelectSection,
   onSelectEntry,
   onSelectJournal,
@@ -76,6 +87,20 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
   const [searchFilter, setSearchFilter] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [recentOpen, setRecentOpen] = useState(false);
+
+  // Close drawer on Escape key when in compact overlay mode
+  useEffect(() => {
+    if (!isCompact || !drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseDrawer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isCompact, drawerOpen, onCloseDrawer]);
+
+  const closeIfCompact = () => {
+    if (isCompact) onCloseDrawer();
+  };
 
   const childrenMap = useMemo(() => {
     const map: Record<string, EntrySummary[]> = { __root__: [] };
@@ -159,7 +184,11 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
   const openSettings = (tab?: SettingsTab) => {
     if (tab) onSelectSettingsTab(tab);
     onSelectSection('settings');
+    closeIfCompact();
   };
+
+  // On phones, bottom nav switches sections so the drawer always focuses on the Wiki Tree
+  const displayedSection: SectionMode = isPhone ? 'wiki' : section;
 
   const initials = getInitials(profile.display_name);
 
@@ -176,6 +205,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
             onClick={() => {
               onSelectSection('wiki');
               onSelectEntry(entry.id);
+              closeIfCompact();
             }}
           >
             <button
@@ -199,6 +229,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
               onClick={(ev) => {
                 ev.stopPropagation();
                 onCreateEntry(entry.id);
+                closeIfCompact();
               }}
             >
               <Plus size={13} />
@@ -210,40 +241,88 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
     });
   };
 
-  return (
-    <aside className="sidebar">
-      <div className="sidebar-tabs">
-        <button
-          type="button"
-          className={`sidebar-tab ${section === 'wiki' ? 'active' : ''}`}
-          onClick={() => onSelectSection('wiki')}
-        >
-          <BookOpen size={13} /> Wiki
-        </button>
-        <button
-          type="button"
-          className={`sidebar-tab ${section === 'journals' ? 'active' : ''}`}
-          onClick={() => onSelectSection('journals')}
-        >
-          <Calendar size={13} /> Journal
-        </button>
-        <button
-          type="button"
-          className={`sidebar-tab ${section === 'maps' ? 'active' : ''}`}
-          onClick={() => onSelectSection('maps')}
-        >
-          <MapIcon size={13} /> Maps
-        </button>
-      </div>
+  if (isCompact && !drawerOpen) {
+    return null;
+  }
 
-      {section === 'wiki' && (
+  return (
+    <>
+      {isCompact && (
+        <div
+          className="drawer-backdrop"
+          onClick={onCloseDrawer}
+          aria-hidden="true"
+        />
+      )}
+      <aside className={`sidebar ${isCompact ? 'sidebar-drawer' : ''}`}>
+        {isCompact && (
+          <div className="sidebar-drawer-header">
+            <span className="brand" style={{ fontSize: 15 }}>
+              <Compass size={17} style={{ color: 'var(--accent)' }} />
+              <span>Atlas Wiki</span>
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {isPhone && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    onCloseDrawer();
+                    onOpenCreateWorld();
+                  }}
+                >
+                  <Plus size={13} /> World
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon"
+                onClick={onCloseDrawer}
+                aria-label="Close navigation drawer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isPhone && (
+          <div className="sidebar-tabs">
+            <button
+              type="button"
+              className={`sidebar-tab ${section === 'wiki' ? 'active' : ''}`}
+              onClick={() => onSelectSection('wiki')}
+            >
+              <BookOpen size={13} /> Wiki
+            </button>
+            <button
+              type="button"
+              className={`sidebar-tab ${section === 'journals' ? 'active' : ''}`}
+              onClick={() => onSelectSection('journals')}
+            >
+              <Calendar size={13} /> Journal
+            </button>
+            <button
+              type="button"
+              className={`sidebar-tab ${section === 'maps' ? 'active' : ''}`}
+              onClick={() => onSelectSection('maps')}
+            >
+              <MapIcon size={13} /> Maps
+            </button>
+          </div>
+        )}
+
+      {displayedSection === 'wiki' && (
         <>
           <div className="sidebar-controls">
             <button
               type="button"
               className="btn btn-primary btn-sm"
               style={{ justifyContent: 'center' }}
-              onClick={() => onCreateEntry(null)}
+              onClick={() => {
+                onCreateEntry(null);
+                closeIfCompact();
+              }}
             >
               <Plus size={14} /> New Entry
             </button>
@@ -315,7 +394,11 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                 <div
                   key={entry.id}
                   className={`tree-row ${selectedEntryId === entry.id ? 'selected' : ''}`}
-                  onClick={() => onSelectEntry(entry.id)}
+                  onClick={() => {
+                    onSelectSection('wiki');
+                    onSelectEntry(entry.id);
+                    closeIfCompact();
+                  }}
                 >
                   <span className="tree-title">{entry.title}</span>
                   {entry.has_map && <MapIcon size={12} style={{ opacity: 0.7 }} />}
@@ -345,7 +428,11 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                       key={entry.id}
                       type="button"
                       className={`sidebar-recent-row ${selectedEntryId === entry.id ? 'selected' : ''}`}
-                      onClick={() => onSelectEntry(entry.id)}
+                      onClick={() => {
+                        onSelectSection('wiki');
+                        onSelectEntry(entry.id);
+                        closeIfCompact();
+                      }}
                     >
                       <span className="tree-title">{entry.title}</span>
                       <span className="sidebar-recent-date">{formatShortDate(entry.updated_at)}</span>
@@ -357,7 +444,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         </>
       )}
 
-      {section === 'maps' && (
+      {displayedSection === 'maps' && (
         <div className="sidebar-scroll">
           <div className="sidebar-section-header">
             <span>Attached Maps ({mapEntries.length})</span>
@@ -373,6 +460,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                 className={`tree-row ${selectedEntryId === entry.id ? 'selected' : ''}`}
                 onClick={() => {
                   onSelectEntry(entry.id);
+                  closeIfCompact();
                 }}
               >
                 <MapIcon size={14} />
@@ -384,7 +472,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         </div>
       )}
 
-      {section === 'journals' && (
+      {displayedSection === 'journals' && (
         <div className="sidebar-scroll">
           <div className="sidebar-section-header">
             <span>Recent Journals ({recentJournals.length})</span>
@@ -392,7 +480,10 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
               <button
                 type="button"
                 className="sidebar-link-btn"
-                onClick={() => onSelectJournal(null)}
+                onClick={() => {
+                  onSelectJournal(null);
+                  closeIfCompact();
+                }}
               >
                 All sessions
               </button>
@@ -410,7 +501,10 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                   key={j.id}
                   type="button"
                   className={`sidebar-recent-row ${selectedJournalId === j.id ? 'selected' : ''}`}
-                  onClick={() => onSelectJournal(j.id)}
+                  onClick={() => {
+                    onSelectJournal(j.id);
+                    closeIfCompact();
+                  }}
                 >
                   <span className="tree-title">
                     <strong style={{ marginRight: 5 }}>#{j.session_num}</strong>
@@ -441,6 +535,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
                   onClick={() => {
                     onSelectSection('wiki');
                     onSelectEntry(entry.id);
+                    closeIfCompact();
                   }}
                 >
                   <span className="tree-title">{entry.title}</span>
@@ -454,7 +549,7 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         </div>
       )}
 
-      {section === 'settings' && (
+      {displayedSection === 'settings' && (
         <div className="sidebar-scroll">
           <div className="sidebar-section-header">
             <span>Settings</span>
@@ -473,7 +568,10 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
               <div
                 key={item.id}
                 className={`tree-row ${settingsTab === item.id ? 'selected' : ''}`}
-                onClick={() => onSelectSettingsTab(item.id)}
+                onClick={() => {
+                  onSelectSettingsTab(item.id);
+                  closeIfCompact();
+                }}
               >
                 <Icon size={14} />
                 <span className="tree-title">{item.label}</span>
@@ -507,7 +605,10 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
           <button
             type="button"
             className="btn btn-icon"
-            onClick={onGoHome}
+            onClick={() => {
+              onGoHome();
+              closeIfCompact();
+            }}
             title="Home"
             aria-label="Home"
           >
@@ -548,5 +649,6 @@ export const WikiTreeSidebar: React.FC<WikiTreeSidebarProps> = ({
         </div>
       </div>
     </aside>
+    </>
   );
 };

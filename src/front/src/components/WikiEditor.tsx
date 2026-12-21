@@ -614,7 +614,7 @@ export const WikiEditor: React.FC<WikiEditorProps> = ({
                 key={entry.id}
                 type="button"
                 className={`wiki-suggest-item ${idx === activeIndex ? 'active' : ''}`}
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   e.preventDefault();
                   insertWikiLink(entry);
                 }}

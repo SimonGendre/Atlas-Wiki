@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  Check,
   Crosshair,
   ExternalLink,
   Map as MapIcon,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Asset, EntryKind, EntrySummary, MapPin, Visibility } from '../types';
 import { api } from '../api';
+import { useViewportMode } from '../hooks/useWorkspaceHelpers';
 import { useDialog } from './DialogProvider';
 
 const PIN_CATEGORIES = ['location', 'city', 'landmark', 'npc', 'objective', 'danger', 'other'];
@@ -64,6 +66,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   onNavigateEntry,
 }) => {
   const { confirm, notify } = useDialog();
+  const viewport = useViewportMode();
+  const isTouchViewFirst = viewport.isPhone || viewport.isTouch;
+  const [mapEditMode, setMapEditMode] = useState(false);
+  const effectiveEditable = editable && (!isTouchViewFirst || mapEditMode);
+
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -202,6 +209,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     [height, width]
   );
 
+  // Reset opt-in touch edit mode when switching maps
+  useEffect(() => {
+    setMapEditMode(false);
+    setPlacingMode(false);
+    setDraftCoord(null);
+    setEditingPin(false);
+  }, [mapEntryId, asset.id]);
+
   // Keep selectedPin fresh when pins reload
   useEffect(() => {
     setSelectedPin((prev) => {
@@ -263,6 +278,13 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       }
     }, 150);
 
+    const sheetResizeTimer = window.setTimeout(() => {
+      map.invalidateSize({ animate: false });
+      if (!userInteractedRef.current && !focusedPinIdRef.current) {
+        fitExact(false);
+      }
+    }, 300);
+
     let rafId = 0;
     const ro = new ResizeObserver(() => {
       if (rafId) window.cancelAnimationFrame(rafId);
@@ -277,6 +299,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
     return () => {
       window.clearTimeout(resizeTimer);
+      window.clearTimeout(sheetResizeTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       ro.disconnect();
       map.off('dragstart', markUserInteracted);
@@ -309,7 +332,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (!map) return;
 
     const onClick = (ev: L.LeafletMouseEvent) => {
-      if (editable && placingMode) {
+      if (effectiveEditable && placingMode) {
         const nx = Math.max(0, Math.min(1, ev.latlng.lng / width));
         const ny = Math.max(0, Math.min(1, 1 - ev.latlng.lat / height));
         setDraftCoord({ x: nx, y: ny });
@@ -332,14 +355,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     return () => {
       map.off('click', onClick);
     };
-  }, [editable, placingMode, width, height]);
+  }, [effectiveEditable, placingMode, width, height]);
 
-  // Render pins on layer (draggable when editable)
+  // Render pins on layer (draggable only when effectiveEditable)
   useEffect(() => {
     const layer = markersLayerRef.current;
     const map = mapRef.current;
     if (!layer || !map) return;
     layer.clearLayers();
+
+    const hitSize = isTouchViewFirst ? 40 : 26;
+    const hitAnchor = hitSize / 2;
 
     for (const pin of visiblePins) {
       const lat = (1 - pin.y) * height;
@@ -350,11 +376,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       const icon = L.divIcon({
         className: 'atlas-pin-wrapper',
         html: `<div class="pin-marker-dot ${isFocused ? 'focused' : ''}" style="background:${pin.color || '#3b82f6'}" title="${pin.label.replace(/"/g, '&quot;')}">${initial}</div>`,
-        iconSize: [26, 26],
-        iconAnchor: [13, 13],
+        iconSize: [hitSize, hitSize],
+        iconAnchor: [hitAnchor, hitAnchor],
       });
 
-      const marker = L.marker([lat, lng], { icon, draggable: editable });
+      const marker = L.marker([lat, lng], { icon, draggable: effectiveEditable });
       marker.on('click', (e) => {
         L.DomEvent.stopPropagation(e);
         setDraftCoord(null);
@@ -362,7 +388,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         setSelectedPin(pin);
       });
 
-      if (editable) {
+      if (effectiveEditable) {
         marker.on('dragend', async () => {
           const pos = marker.getLatLng();
           const nx = Math.max(0, Math.min(1, pos.lng / width));
@@ -382,7 +408,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
       marker.addTo(layer);
     }
-  }, [visiblePins, focusedPinId, selectedPin?.id, editable, width, height]);
+  }, [visiblePins, focusedPinId, selectedPin?.id, effectiveEditable, isTouchViewFirst, width, height]);
 
   // Pan camera to focusedPinId only when the focused pin or map asset changes
   useEffect(() => {
@@ -504,14 +530,28 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   };
 
-  const popoverStyle: React.CSSProperties | undefined = anchorPos
-    ? {
-        left: `${anchorPos.left}px`,
-        top: `${anchorPos.top}px`,
-        transform: anchorPos.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
-        display: anchorPos.visible ? 'block' : 'none',
+  const useDockedCard = viewport.isPhone;
+  const popoverStyle: React.CSSProperties | undefined = useDockedCard
+    ? undefined
+    : anchorPos
+      ? {
+          left: `${anchorPos.left}px`,
+          top: `${anchorPos.top}px`,
+          transform: anchorPos.placement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+          display: anchorPos.visible ? 'block' : 'none',
+        }
+      : undefined;
+
+  const toggleTouchEditMode = () => {
+    setMapEditMode((prev) => {
+      if (prev) {
+        setPlacingMode(false);
+        setDraftCoord(null);
+        setEditingPin(false);
       }
-    : undefined;
+      return !prev;
+    });
+  };
 
   return (
     <div
@@ -524,18 +564,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       }}
     >
       <div className="map-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <MapIcon size={15} />
-          <strong style={{ fontSize: 13 }}>{mapTitle}</strong>
-          <span className="muted" style={{ fontSize: 12 }}>
+        <div className="map-header-title">
+          <MapIcon size={15} style={{ flexShrink: 0 }} />
+          <strong className="map-header-name">{mapTitle}</strong>
+          <span className="muted" style={{ fontSize: 12, flexShrink: 0 }}>
             ({visiblePins.length} {visiblePins.length === 1 ? 'pin' : 'pins'}
-            {editable ? ' · drag pins to move' : ''})
+            {effectiveEditable && !viewport.isPhone ? ' · drag pins to move' : ''})
           </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="map-header-actions">
           {categoriesPresent.length > 0 && (
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div className="map-category-strip">
               <button
                 type="button"
                 className={`pill ${categoryFilter === 'all' ? 'active' : ''}`}
@@ -556,28 +596,48 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             </div>
           )}
 
-          <button type="button" className="btn btn-sm" onClick={resetView} title="Reset map view">
-            <Crosshair size={13} /> Reset
-          </button>
-
-          {editable && (
-            <button
-              type="button"
-              className={`btn btn-sm ${placingMode ? 'btn-primary' : ''}`}
-              onClick={() => {
-                setPlacingMode((v) => !v);
-                setDraftCoord(null);
-                setSelectedPin(null);
-                setEditingPin(false);
-              }}
-            >
-              <Plus size={13} /> {placingMode ? 'Click Map to Place...' : 'Place Pin'}
+          <div className="map-header-btns">
+            <button type="button" className="btn btn-sm" onClick={resetView} title="Reset map view">
+              <Crosshair size={13} /> {!viewport.isPhone && 'Reset'}
             </button>
-          )}
 
-          {headerActions}
+            {editable && isTouchViewFirst && (
+              <button
+                type="button"
+                className={`btn btn-sm ${mapEditMode ? 'btn-primary' : ''}`}
+                onClick={toggleTouchEditMode}
+                title={mapEditMode ? 'Exit map edit mode' : 'Enable pin placement and map editing'}
+              >
+                {mapEditMode ? <Check size={13} /> : <Pencil size={13} />}
+                {mapEditMode ? 'Done' : 'Edit'}
+              </button>
+            )}
+
+            {effectiveEditable && (
+              <button
+                type="button"
+                className={`btn btn-sm ${placingMode ? 'btn-primary' : ''}`}
+                onClick={() => {
+                  setPlacingMode((v) => !v);
+                  setDraftCoord(null);
+                  setSelectedPin(null);
+                  setEditingPin(false);
+                }}
+              >
+                <Plus size={13} /> {placingMode ? 'Tap Map...' : 'Place Pin'}
+              </button>
+            )}
+
+            {effectiveEditable && headerActions}
+          </div>
         </div>
       </div>
+
+      {editable && isTouchViewFirst && mapEditMode && (
+        <div className="map-edit-banner">
+          <span>{placingMode ? 'Tap anywhere on the map to drop a new pin.' : 'Edit mode: drag pins to move or tap Place Pin.'}</span>
+        </div>
+      )}
 
       <div
         className={`map-viewport ${fullHeight ? 'full-height' : ''}`}
@@ -624,14 +684,20 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           </button>
         )}
 
-        {/* Selected Pin Info OR Inline Edit Popover (anchored above/below pin) */}
-        {selectedPin && popoverStyle && (
+        {/* Selected Pin Info OR Inline Edit Popover (anchored on desktop, docked card on phone) */}
+        {selectedPin && (useDockedCard || popoverStyle) && (
           <div
-            className={`pin-popover ${anchorPos?.placement === 'above' ? 'pin-popover-above' : 'pin-popover-below'}`}
+            className={`pin-popover ${
+              useDockedCard
+                ? 'pin-popover-docked'
+                : anchorPos?.placement === 'above'
+                  ? 'pin-popover-above'
+                  : 'pin-popover-below'
+            }`}
             style={popoverStyle}
             onClick={(e) => e.stopPropagation()}
           >
-            {editingPin && editable ? (
+            {editingPin && effectiveEditable ? (
               <form onSubmit={handleSaveEditedPin}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
@@ -789,7 +855,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                     <span className="muted" style={{ fontSize: 12 }}>Unlinked annotation pin</span>
                   )}
 
-                  {editable && (
+                  {effectiveEditable && (
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         type="button"
@@ -813,10 +879,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           </div>
         )}
 
-        {/* New Pin Creation Popover (anchored above/below clicked point) */}
-        {draftCoord && popoverStyle && (
+        {/* New Pin Creation Popover (anchored on desktop, docked card on phone) */}
+        {draftCoord && (useDockedCard || popoverStyle) && (
           <form
-            className={`pin-popover ${anchorPos?.placement === 'above' ? 'pin-popover-above' : 'pin-popover-below'}`}
+            className={`pin-popover ${
+              useDockedCard
+                ? 'pin-popover-docked pin-popover-tall'
+                : anchorPos?.placement === 'above'
+                  ? 'pin-popover-above'
+                  : 'pin-popover-below'
+            }`}
             style={popoverStyle}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveNewPin}
