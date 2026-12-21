@@ -4,17 +4,20 @@ import {
   ArrowUpDown,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronRight,
   FileDown,
   Link2,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Plus,
-  Save,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type { EntrySummary, Journal, Visibility } from '../types';
 import { api } from '../api';
-import { extractWikilinkIds, stripMarkdownExcerpt } from '../markdown';
+import { extractWikilinkIds, markdownToHtml, stripMarkdownExcerpt } from '../markdown';
 import { useSaveShortcut, useSplitResize } from '../hooks/useWorkspaceHelpers';
 import { WikiEditor } from './WikiEditor';
 import { useDialog } from './DialogProvider';
@@ -26,6 +29,7 @@ interface JournalViewProps {
   onSelectJournalId?: (journalId: string | null) => void;
   onNavigateEntry: (entryId: string) => void;
   onJournalsMutated: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const JournalView: React.FC<JournalViewProps> = ({
@@ -35,15 +39,23 @@ export const JournalView: React.FC<JournalViewProps> = ({
   onSelectJournalId,
   onNavigateEntry,
   onJournalsMutated,
+  onDirtyChange,
 }) => {
   const { confirm, notify } = useDialog();
   const [journals, setJournals] = useState<Journal[]>([]);
   const [order, setOrder] = useState<'desc' | 'asc'>('desc');
   const [active, setActive] = useState<Journal | null>(null);
+  const [savedJournal, setSavedJournal] = useState<Journal | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refsOpen, setRefsOpen] = useState(false);
+
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoJournalIdRef = useRef<string | null>(null);
+  const lastModeJournalIdRef = useRef<string | null>(null);
+  const autoEditJournalIdRef = useRef<string | null>(null);
   const fetchReqIdRef = useRef(0);
   const initialJournalIdRef = useRef(initialJournalId);
   initialJournalIdRef.current = initialJournalId;
@@ -56,11 +68,39 @@ export const JournalView: React.FC<JournalViewProps> = ({
     resetPct: resetRefsPanelPct,
   } = useSplitResize({ initialPct: 34, minPct: 22, maxPct: 55 });
 
-  const selectActive = (j: Journal | null) => {
-    setActive(j);
-    setDirty(false);
-    onSelectJournalId?.(j ? j.id : null);
-  };
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange]);
+
+  const titleLookup = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const e of entries) map[e.id] = e.title;
+    return map;
+  }, [entries]);
+
+  const renderedReadingHtml = useMemo(() => {
+    if (!active || isEditing) return '';
+    return markdownToHtml(active.content_md, titleLookup);
+  }, [active, isEditing, titleLookup]);
+
+  const selectActive = useCallback(
+    (j: Journal | null) => {
+      setActive(j);
+      setSavedJournal(j);
+      setDirty(false);
+      if (!j) {
+        lastModeJournalIdRef.current = null;
+        setIsEditing(false);
+        setDetailsOpen(false);
+      }
+      onSelectJournalId?.(j ? j.id : null);
+    },
+    [onSelectJournalId]
+  );
 
   const loadJournals = useCallback(
     async (sortOrder: 'desc' | 'asc' = order) => {
@@ -72,7 +112,9 @@ export const JournalView: React.FC<JournalViewProps> = ({
       setActive((cur) => {
         const desiredId = targetId || cur?.id || null;
         if (!desiredId) return null;
-        return list.find((j) => j.id === desiredId) || null;
+        const found = list.find((j) => j.id === desiredId) || null;
+        if (found) setSavedJournal(found);
+        return found;
       });
       setDirty(false);
     },
@@ -87,16 +129,45 @@ export const JournalView: React.FC<JournalViewProps> = ({
   useEffect(() => {
     if (!initialJournalId) {
       setActive((cur) => (cur ? null : cur));
+      setSavedJournal(null);
       setDirty(false);
       return;
     }
     setActive((cur) => {
       if (cur?.id === initialJournalId) return cur;
       const found = journals.find((j) => j.id === initialJournalId) || null;
-      if (found) setDirty(false);
+      if (found) {
+        setSavedJournal(found);
+        setDirty(false);
+      }
       return found;
     });
   }, [initialJournalId, journals]);
+
+  // Reset View/Edit mode when switching to a different session journal
+  useEffect(() => {
+    if (!active) {
+      lastModeJournalIdRef.current = null;
+      setIsEditing(false);
+      setDetailsOpen(false);
+      return;
+    }
+    if (lastModeJournalIdRef.current !== active.id) {
+      lastModeJournalIdRef.current = active.id;
+      if (autoEditJournalIdRef.current === active.id) {
+        autoEditJournalIdRef.current = null;
+        setIsEditing(true);
+        setDetailsOpen(true);
+        window.requestAnimationFrame(() => {
+          titleInputRef.current?.focus();
+          titleInputRef.current?.select();
+        });
+      } else {
+        setIsEditing(false);
+        setDetailsOpen(false);
+      }
+    }
+  }, [active]);
 
   // Compute live referenced entries from saved mentions + in-editor [[entry:...]] links
   const referencedEntries = useMemo(() => {
@@ -138,12 +209,19 @@ export const JournalView: React.FC<JournalViewProps> = ({
     }
   }, [active]);
 
+  const handleEnterEditMode = useCallback(() => {
+    if (!active) return;
+    setIsEditing(true);
+    setDetailsOpen(true);
+  }, [active]);
+
   const handleCreate = async () => {
     try {
       const created = await api.createJournal(worldId, {
         title: 'New Session Recap',
         content_md: '',
       });
+      autoEditJournalIdRef.current = created.id;
       await loadJournals();
       selectActive(created);
       onJournalsMutated();
@@ -152,32 +230,86 @@ export const JournalView: React.FC<JournalViewProps> = ({
     }
   };
 
-  const handleSave = async () => {
-    if (!active) return;
-    setSaving(true);
-    try {
-      const updated = await api.updateJournal(active.id, {
-        session_num: active.session_num,
-        title: active.title,
-        real_date: active.real_date,
-        in_world_date: active.in_world_date,
-        content_md: active.content_md,
-        visibility: active.visibility,
-      });
-      setActive(updated);
-      setDirty(false);
-      await loadJournals();
-      onJournalsMutated();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to save session', 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const handleSave = useCallback(
+    async (exitAfterSave = false): Promise<boolean> => {
+      if (!active) return false;
+      setSaving(true);
+      try {
+        const updated = await api.updateJournal(active.id, {
+          session_num: active.session_num,
+          title: active.title,
+          real_date: active.real_date,
+          in_world_date: active.in_world_date,
+          content_md: active.content_md,
+          visibility: active.visibility,
+        });
+        setActive(updated);
+        setSavedJournal(updated);
+        setDirty(false);
+        if (exitAfterSave) {
+          setIsEditing(false);
+          setDetailsOpen(false);
+        }
+        await loadJournals();
+        onJournalsMutated();
+        return true;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Failed to save session', 'error');
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [active, loadJournals, notify, onJournalsMutated]
+  );
 
-  // Cmd/Ctrl+S shortcut inside journal editor
-  useSaveShortcut(Boolean(active && dirty && !saving), () => {
-    void handleSave();
+  const handleDoneEditing = useCallback(async () => {
+    if (!active || saving) return;
+    if (dirty) {
+      await handleSave(true);
+    } else {
+      setIsEditing(false);
+      setDetailsOpen(false);
+    }
+  }, [active, saving, dirty, handleSave]);
+
+  const handleCancelEditing = useCallback(async () => {
+    if (saving) return;
+    if (dirty) {
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes?',
+        message: 'Your edits to this session recap have not been saved yet.',
+        confirmLabel: 'Yes, Discard',
+        cancelLabel: 'No',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    if (savedJournal) {
+      setActive(savedJournal);
+    }
+    setDirty(false);
+    setIsEditing(false);
+    setDetailsOpen(false);
+  }, [confirm, dirty, savedJournal, saving]);
+
+  const handleBackToList = useCallback(async () => {
+    if (dirty) {
+      const confirmed = await confirm({
+        title: 'Discard unsaved changes?',
+        message: 'Your edits to this session recap have not been saved yet.',
+        confirmLabel: 'Yes, Discard',
+        cancelLabel: 'No',
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    selectActive(null);
+  }, [confirm, dirty, selectActive]);
+
+  // Cmd/Ctrl+S shortcut inside journal editor saves in place while editing
+  useSaveShortcut(Boolean(active && isEditing && dirty && !saving), () => {
+    void handleSave(false);
   });
 
   const handleDelete = async (journal: Journal) => {
@@ -200,6 +332,17 @@ export const JournalView: React.FC<JournalViewProps> = ({
     }
   };
 
+  const handleReadingBodyClick = (ev: React.MouseEvent<HTMLDivElement>) => {
+    const target = ev.target as HTMLElement | null;
+    const linkEl = target?.closest?.('[data-wikilink-id]') as HTMLElement | null;
+    if (!linkEl) return;
+    const entryId = linkEl.getAttribute('data-wikilink-id');
+    if (entryId) {
+      ev.preventDefault();
+      onNavigateEntry(entryId);
+    }
+  };
+
   if (active) {
     return (
       <div ref={stageRef} className="global-stage">
@@ -208,38 +351,77 @@ export const JournalView: React.FC<JournalViewProps> = ({
             {/* Aligned Journal Header Bar (matches Wiki Entry Header) */}
             <div className="entry-header-bar">
               <div className="entry-header-left">
-                <button type="button" className="btn btn-sm" onClick={() => selectActive(null)}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void handleBackToList()}
+                >
                   <ArrowLeft size={13} /> All Sessions
                 </button>
                 <span className="pill active">Session #{active.session_num}</span>
+
+                {isEditing && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${detailsOpen ? 'active' : ''}`}
+                    onClick={() => setDetailsOpen((o) => !o)}
+                    title="Toggle session details"
+                  >
+                    <SlidersHorizontal size={12} />
+                    Details
+                    {detailsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                )}
               </div>
 
               <div className="entry-header-right">
-                {saving ? (
-                  <span className="save-status">Saving...</span>
-                ) : dirty ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={handleSave}
-                    title="Save session (Ctrl/Cmd+S)"
-                  >
-                    <Save size={13} /> Save
-                  </button>
+                {isEditing ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={saving}
+                      onClick={() => void handleCancelEditing()}
+                      title="Discard edits and return to reading view"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={saving}
+                      onClick={() => void handleDoneEditing()}
+                      title={
+                        dirty
+                          ? 'Save changes and finish editing (Ctrl/Cmd+S to save in place)'
+                          : 'Finish editing'
+                      }
+                    >
+                      <Check size={13} />
+                      {saving ? 'Saving...' : 'Done'}
+                    </button>
+                  </>
                 ) : (
-                  <span className="save-status saved" title="All changes saved">
-                    <Check size={13} /> Saved
-                  </span>
-                )}
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleEnterEditMode}
+                      title="Edit this session recap"
+                    >
+                      <Pencil size={13} /> Edit
+                    </button>
 
-                <a
-                  className="btn btn-sm"
-                  href={api.journalPdfUrl(active.id)}
-                  style={{ textDecoration: 'none' }}
-                  title="Download print-ready PDF of this session recap"
-                >
-                  <FileDown size={13} /> PDF
-                </a>
+                    <a
+                      className="btn btn-sm"
+                      href={api.journalPdfUrl(active.id)}
+                      style={{ textDecoration: 'none' }}
+                      title="Download print-ready PDF of this session recap"
+                    >
+                      <FileDown size={13} /> PDF
+                    </a>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -267,87 +449,134 @@ export const JournalView: React.FC<JournalViewProps> = ({
               </div>
             </div>
 
-            <input
-              className="entry-title-input"
-              value={active.title}
-              onChange={(e) => {
-                setActive({ ...active, title: e.target.value });
-                setDirty(true);
-              }}
-              placeholder="Session Title..."
-            />
+            {/* Session Title: Static heading in View mode, editable input in Edit mode */}
+            {isEditing ? (
+              <input
+                ref={titleInputRef}
+                className="entry-title-input"
+                value={active.title}
+                onChange={(e) => {
+                  setActive({ ...active, title: e.target.value });
+                  setDirty(true);
+                }}
+                placeholder="Session Title..."
+              />
+            ) : (
+              <h1 className="entry-title-display">{active.title || 'Untitled Session'}</h1>
+            )}
 
-            {/* Clean, uniformly aligned Journal Metadata Grid */}
-            <div className="journal-meta-grid">
-              <label className="journal-meta-field journal-meta-num">
-                <span className="journal-meta-label">Session #</span>
-                <input
-                  type="number"
-                  className="meta-input"
-                  min={1}
-                  value={active.session_num}
-                  onChange={(e) => {
-                    setActive({ ...active, session_num: Number(e.target.value) || 1 });
-                    setDirty(true);
-                  }}
-                />
-              </label>
+            {/* Slim Inline Metadata Summary (shown in View mode, or in Edit mode when Details is collapsed) */}
+            {(!isEditing || !detailsOpen) && (
+              <div className="entry-summary-strip">
+                {active.real_date && (
+                  <span className="entry-summary-tag">
+                    <strong>Date:</strong> {active.real_date}
+                  </span>
+                )}
+                {active.in_world_date && (
+                  <span className="entry-summary-tag">
+                    <strong>In-World:</strong> {active.in_world_date}
+                  </span>
+                )}
+                <span className="entry-summary-tag">{active.visibility}</span>
+              </div>
+            )}
 
-              <label className="journal-meta-field journal-meta-date">
-                <span className="journal-meta-label">Real Date</span>
-                <input
-                  type="date"
-                  className="meta-input"
-                  value={active.real_date}
-                  onChange={(e) => {
-                    setActive({ ...active, real_date: e.target.value });
-                    setDirty(true);
-                  }}
-                />
-              </label>
+            {/* Collapsible Journal Metadata Grid (Edit mode) */}
+            {isEditing && detailsOpen && (
+              <div className="journal-meta-grid">
+                <label className="journal-meta-field journal-meta-num">
+                  <span className="journal-meta-label">Session #</span>
+                  <input
+                    type="number"
+                    className="meta-input"
+                    min={1}
+                    value={active.session_num}
+                    onChange={(e) => {
+                      setActive({ ...active, session_num: Number(e.target.value) || 1 });
+                      setDirty(true);
+                    }}
+                  />
+                </label>
 
-              <label className="journal-meta-field journal-meta-inworld">
-                <span className="journal-meta-label">In-World Date</span>
-                <input
-                  type="text"
-                  className="meta-input"
-                  placeholder="e.g. 4th of Frostfall, Year 312"
-                  value={active.in_world_date}
-                  onChange={(e) => {
-                    setActive({ ...active, in_world_date: e.target.value });
-                    setDirty(true);
-                  }}
-                />
-              </label>
+                <label className="journal-meta-field journal-meta-date">
+                  <span className="journal-meta-label">Real Date</span>
+                  <input
+                    type="date"
+                    className="meta-input"
+                    value={active.real_date}
+                    onChange={(e) => {
+                      setActive({ ...active, real_date: e.target.value });
+                      setDirty(true);
+                    }}
+                  />
+                </label>
 
-              <label className="journal-meta-field journal-meta-vis">
-                <span className="journal-meta-label">Visibility</span>
-                <select
-                  className="meta-select"
-                  value={active.visibility}
-                  onChange={(e) => {
-                    setActive({ ...active, visibility: e.target.value as Visibility });
-                    setDirty(true);
-                  }}
+                <label className="journal-meta-field journal-meta-inworld">
+                  <span className="journal-meta-label">In-World Date</span>
+                  <input
+                    type="text"
+                    className="meta-input"
+                    placeholder="e.g. 4th of Frostfall, Year 312"
+                    value={active.in_world_date}
+                    onChange={(e) => {
+                      setActive({ ...active, in_world_date: e.target.value });
+                      setDirty(true);
+                    }}
+                  />
+                </label>
+
+                <label className="journal-meta-field journal-meta-vis">
+                  <span className="journal-meta-label">Visibility</span>
+                  <select
+                    className="meta-select"
+                    value={active.visibility}
+                    onChange={(e) => {
+                      setActive({ ...active, visibility: e.target.value as Visibility });
+                      setDirty(true);
+                    }}
+                  >
+                    <option value="private">Private</option>
+                    <option value="shared">Shared</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {/* Read-only Recap View vs Rich Tiptap Editor */}
+            {isEditing ? (
+              <WikiEditor
+                docKey={`journal-${active.id}`}
+                worldId={worldId}
+                value={active.content_md}
+                entries={entries}
+                placeholder="Summarize the episode/session. Type [[ to link characters, locations, or objectives..."
+                onChange={(md) => {
+                  setActive((prev) => (prev ? { ...prev, content_md: md } : prev));
+                  setDirty(true);
+                }}
+                onNavigateEntry={onNavigateEntry}
+              />
+            ) : active.content_md.trim() ? (
+              <div
+                className="entry-reading-body"
+                onClick={handleReadingBodyClick}
+                dangerouslySetInnerHTML={{ __html: renderedReadingHtml }}
+              />
+            ) : (
+              <div className="entry-reading-empty">
+                <p className="muted" style={{ margin: 0 }}>
+                  This session recap has no content yet.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleEnterEditMode}
                 >
-                  <option value="private">Private</option>
-                  <option value="shared">Shared</option>
-                </select>
-              </label>
-            </div>
-
-            <WikiEditor
-              docKey={`journal-${active.id}`}
-              worldId={worldId}
-              value={active.content_md}
-              entries={entries}
-              placeholder="Summarize the episode/session. Type [[ to link characters, locations, or objectives..."
-              onChange={(md) => {
-                setActive((prev) => (prev ? { ...prev, content_md: md } : prev));
-                setDirty(true);
-              }}
-              onNavigateEntry={onNavigateEntry}
-            />
+                  <Pencil size={12} /> Start writing
+                </button>
+              </div>
+            )}
           </div>
         </main>
 

@@ -155,6 +155,8 @@ func (s *Server) updateJournal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oldContentMD := current.ContentMD
+
 	if body.SessionNum != nil && *body.SessionNum > 0 {
 		current.SessionNum = *body.SessionNum
 	}
@@ -203,6 +205,9 @@ func (s *Server) updateJournal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	removedAssets := diffRemovedAssetIDs(oldContentMD, current.ContentMD, nil, nil)
+	_, _ = s.SanitizeUnusedAssets("journal.save", removedAssets, unreferencedAssetGracePeriod)
+
 	updated, err := s.fetchJournal(current.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -214,6 +219,9 @@ func (s *Server) updateJournal(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteJournal(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	var oldContentMD string
+	_ = s.DB.QueryRow(`SELECT content_md FROM journals WHERE id = ?`, id).Scan(&oldContentMD)
+
 	tx, err := s.DB.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -243,6 +251,10 @@ func (s *Server) deleteJournal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	removedAssets := diffRemovedAssetIDs(oldContentMD, "", nil, nil)
+	_, _ = s.SanitizeUnusedAssets("journal.delete", removedAssets, unreferencedAssetGracePeriod)
+
 	s.audit("journal.delete", "Deleted journal session", "journal_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

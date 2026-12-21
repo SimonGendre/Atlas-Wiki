@@ -311,8 +311,10 @@ export default function App() {
   };
 
   const handleSelectSection = async (nextSection: SectionMode) => {
-    const leavingEditor = (section === 'wiki' || section === 'maps') && nextSection !== 'wiki' && nextSection !== 'maps';
-    if (leavingEditor && !(await confirmDiscardUnsaved())) return;
+    const leavingEntryWorkspace =
+      (section === 'wiki' || section === 'maps') && nextSection !== 'wiki' && nextSection !== 'maps';
+    const leavingJournalWorkspace = section === 'journals' && nextSection !== 'journals';
+    if ((leavingEntryWorkspace || leavingJournalWorkspace) && !(await confirmDiscardUnsaved())) return;
     setSection(nextSection);
   };
 
@@ -336,33 +338,35 @@ export default function App() {
 
   const navigateToEntry = useCallback(
     async (entryId: string) => {
-      if (entryId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
+      if ((section !== 'wiki' || entryId !== selectedEntryId) && !(await confirmDiscardUnsaved())) return;
       setSection('wiki');
       setSelectedEntryId(entryId);
     },
-    [selectedEntryId, confirmDiscardUnsaved]
+    [section, selectedEntryId, confirmDiscardUnsaved]
   );
 
   const handleSelectEntry = async (entryId: string) => {
-    if (entryId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
+    if ((section !== 'wiki' && section !== 'maps') || entryId !== selectedEntryId) {
+      if (!(await confirmDiscardUnsaved())) return;
+    }
     setSelectedEntryId(entryId);
   };
 
   const handleGoHome = async () => {
     const rootEntry = entries.find((e) => !e.parent_id) || entries[0] || null;
     const nextId = rootEntry?.id || null;
-    if (nextId !== selectedEntryId && !(await confirmDiscardUnsaved())) return;
+    if ((section !== 'wiki' || nextId !== selectedEntryId) && !(await confirmDiscardUnsaved())) return;
     setSection('wiki');
     setSelectedEntryId(nextId);
   };
 
   const openJournal = useCallback(
     async (journalId: string) => {
-      if ((section === 'wiki' || section === 'maps') && !(await confirmDiscardUnsaved())) return;
+      if ((section !== 'journals' || journalId !== selectedJournalId) && !(await confirmDiscardUnsaved())) return;
       setSection('journals');
       setSelectedJournalId(journalId);
     },
-    [section, confirmDiscardUnsaved]
+    [section, selectedJournalId, confirmDiscardUnsaved]
   );
 
   const handleEntriesChanged = useCallback(async () => {
@@ -411,7 +415,7 @@ export default function App() {
           onSelectSection={handleSelectSection}
           onSelectEntry={handleSelectEntry}
           onSelectJournal={async (id) => {
-            if ((section === 'wiki' || section === 'maps') && !(await confirmDiscardUnsaved())) return;
+            if ((section !== 'journals' || id !== selectedJournalId) && !(await confirmDiscardUnsaved())) return;
             setSection('journals');
             setSelectedJournalId(id);
           }}
@@ -434,6 +438,7 @@ export default function App() {
                 setEntryReloadNonce((n) => n + 1);
                 void loadJournals(activeWorldId);
               }}
+              onDirtyChange={handleEntryDirtyChange}
             />
           ) : (
             <main className="workspace" />

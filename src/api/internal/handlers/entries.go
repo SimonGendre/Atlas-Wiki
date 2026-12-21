@@ -148,6 +148,8 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	oldContentMD := current.ContentMD
+
 	if body.Title != nil && strings.TrimSpace(*body.Title) != "" {
 		current.Title = strings.TrimSpace(*body.Title)
 	}
@@ -194,6 +196,9 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	removedAssets := diffRemovedAssetIDs(oldContentMD, current.ContentMD, nil, nil)
+	_, _ = s.SanitizeUnusedAssets("entry.save", removedAssets, unreferencedAssetGracePeriod)
+
 	updated, err := s.fetchEntry(current.ID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -205,6 +210,10 @@ func (s *Server) updateEntry(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	var oldContentMD string
+	var oldMapAssetID sql.NullString
+	_ = s.DB.QueryRow(`SELECT content_md, map_asset_id FROM entries WHERE id = ?`, id).Scan(&oldContentMD, &oldMapAssetID)
+
 	tx, err := s.DB.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -234,6 +243,15 @@ func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	var oldMapPtr *string
+	if oldMapAssetID.Valid {
+		v := oldMapAssetID.String
+		oldMapPtr = &v
+	}
+	removedAssets := diffRemovedAssetIDs(oldContentMD, "", oldMapPtr, nil)
+	_, _ = s.SanitizeUnusedAssets("entry.delete", removedAssets, unreferencedAssetGracePeriod)
+
 	s.audit("entry.delete", "Deleted entry", "entry_id", id)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }

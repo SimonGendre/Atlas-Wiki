@@ -64,9 +64,15 @@ func (s *Server) attachEntryMap(w http.ResponseWriter, r *http.Request) {
 		assetID = strings.TrimSpace(body.AssetID)
 	}
 
+	oldMapAssetID := entry.MapAssetID
+
 	if _, err := s.DB.Exec(`UPDATE entries SET map_asset_id = ?, updated_at = ? WHERE id = ?`, assetID, models.NowISO(), entryID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if oldMapAssetID != nil && *oldMapAssetID != assetID {
+		_, _ = s.SanitizeUnusedAssets("map.replace", []string{*oldMapAssetID}, unreferencedAssetGracePeriod)
 	}
 
 	updated, err := s.fetchEntry(entryID)
@@ -80,6 +86,9 @@ func (s *Server) attachEntryMap(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) detachEntryMap(w http.ResponseWriter, r *http.Request) {
 	entryID := r.PathValue("id")
+	var oldMapAssetID sql.NullString
+	_ = s.DB.QueryRow(`SELECT map_asset_id FROM entries WHERE id = ?`, entryID).Scan(&oldMapAssetID)
+
 	if _, err := s.DB.Exec(`UPDATE entries SET map_asset_id = NULL, updated_at = ? WHERE id = ?`, models.NowISO(), entryID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -93,6 +102,11 @@ func (s *Server) detachEntryMap(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	if oldMapAssetID.Valid && oldMapAssetID.String != "" {
+		_, _ = s.SanitizeUnusedAssets("map.detach", []string{oldMapAssetID.String}, unreferencedAssetGracePeriod)
+	}
+
 	s.audit("map.detach", "Detached map from entry", "entry_id", entryID)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -406,6 +420,8 @@ func (s *Server) saveUploadedFile(r *http.Request, worldID string) (*models.Asse
 			ext = ".svg"
 		case "image/gif":
 			ext = ".gif"
+		case "image/bmp":
+			ext = ".bmp"
 		default:
 			ext = ".bin"
 		}

@@ -41,6 +41,9 @@ func main() {
 	}
 
 	srv := handlers.NewServer(conn, cfg, staticFS, appLog)
+	if _, err := srv.SanitizeUnusedAssets("boot", nil, 0); err != nil {
+		appLog.Error("assets.sanitize", "Boot asset cleanup failed", "error", err.Error())
+	}
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Routes(),

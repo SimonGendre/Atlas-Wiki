@@ -45,6 +45,7 @@ Atlas-Wiki/
     │           ├── entries.go       # Wiki tree, entry CRUD, move/re-parent, context & map resolution
     │           ├── journals.go      # Chronological session journals CRUD & mentions
     │           ├── maps.go          # Asset uploads/serving, map attach/detach, pin CRUD, image sizing
+    │           ├── asset_cleanup.go # Unused uploaded asset & orphan file sanitizer (boot + save/delete/detach)
     │           ├── search_export.go # SQLite FTS5 search + full world backup ZIP streaming
     │           ├── world_import.go  # Lossless world backup ZIP restore/importer with ID remapping
     │           ├── pdf_export.go    # Native A4 print-ready PDF generation for entries & journals
@@ -66,7 +67,7 @@ Atlas-Wiki/
     │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal/Maps tabs & quick settings footer
     │           ├── EntryWorkspace.tsx   # Entry view/edit workspace, Details drawer, save/cancel flow & split layout
     │           ├── ParentTreeSelector.tsx # Hierarchical tree-view parent selector with filter & cycle prevention
-    │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image upload
+    │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image paste/drop/upload
     │           ├── MapCanvas.tsx        # Leaflet CRS.Simple map, draggable/editable pins, anchored popovers
     │           ├── EntrySidePanel.tsx   # Collapsible draggable right panel: Map & aerated Related Web tabs
     │           ├── JournalView.tsx      # Session cards stream, session editor & collapsible References panel

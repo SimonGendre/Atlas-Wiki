@@ -1012,6 +1012,13 @@ button:disabled {
   border: none;
   border-radius: 0;
   overflow: visible;
+  transition: box-shadow var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.tiptap-shell.drag-over-image {
+  border-radius: 10px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .tiptap-toolbar {
@@ -1605,6 +1612,7 @@ button:disabled {
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  animation: atlasSlideDown var(--dur-base) var(--ease-out);
 }
 
 .journal-meta-field {
