@@ -16,7 +16,9 @@ Atlas-Wiki/
 │   ├── api/
 │   │   └── endpoints.md             # REST API endpoint lookup table & curl usage
 │   └── architecture/
-│       └── codebase.md              # This file (tree & where to find what)
+│       ├── audit.md                 # Codebase audit & mini-project friction notes
+│       ├── codebase.md              # This file (tree & where to find what)
+│       └── mobile-ui.md             # Mobile, vertical screen & PWA UI blueprint
 └── src/
     ├── go.mod / go.sum              # Go module (pure-Go SQLite, fpdf, bcrypt)
     ├── db/
@@ -45,26 +47,35 @@ Atlas-Wiki/
     │           ├── entries.go       # Wiki tree, entry CRUD, move/re-parent, context & map resolution
     │           ├── journals.go      # Chronological session journals CRUD & mentions
     │           ├── maps.go          # Asset uploads/serving, map attach/detach, pin CRUD, image sizing
+    │           ├── asset_cleanup.go # Unused uploaded asset & orphan file sanitizer (boot + save/delete/detach)
     │           ├── search_export.go # SQLite FTS5 search + full world backup ZIP streaming
     │           ├── world_import.go  # Lossless world backup ZIP restore/importer with ID remapping
     │           ├── pdf_export.go    # Native A4 print-ready PDF generation for entries & journals
     │           └── settings.go      # App settings (profile, theme/fonts, security) & SQLite snapshots
     ├── front/
-    │   ├── index.html               # SPA HTML shell
+    │   ├── index.html               # SPA HTML shell (PWA & safe-area meta tags)
+    │   ├── public/                  # Static PWA manifest, service worker & icons
     │   ├── package.json             # React 18, Tiptap v2, Leaflet, Lucide, Vite
     │   ├── vite.config.ts           # Dev proxy (/api -> :8080) & prod output (../api/webdist)
     │   ├── tsconfig.json            # TypeScript compiler config
     │   └── src/
-    │       ├── main.tsx             # React root mount
-    │       ├── App.tsx              # Top bar, auth screen, URL history, Global View workspace
+    │       ├── main.tsx             # React root mount & prod service worker registration
+    │       ├── App.tsx              # Top bar, auth screen, URL history, responsive shell
     │       ├── api.ts               # Typed fetch wrapper for /api/v1/* & PDF URL helpers
     │       ├── types.ts             # Shared TypeScript interfaces matching Go JSON models
     │       ├── markdown.ts          # Bidirectional Markdown <-> HTML converter (with wikilinks)
-    │       ├── theme.ts             # Theme presets, custom color derivation, font stacks & localStorage cache
-    │       ├── styles.css           # Responsive light/dark theme tokens & layout CSS
+    │       ├── theme.ts             # Theme presets, custom colors, font stacks & theme-color sync
+    │       ├── styles.css           # Responsive light/dark theme tokens & 3-tier layout CSS
+    │       ├── hooks/
+    │       │   └── useWorkspaceHelpers.ts # useViewportMode, useSplitResize & useSaveShortcut
     │       └── components/
-    │           ├── WikiTreeSidebar.tsx  # Left sidebar: Wiki Tree, kind filters, Journal/Maps tabs & quick settings footer
-    │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image upload
+    │           ├── ActionMenu.tsx       # Compact mobile '⋯' overflow actions popover
+    │           ├── MobileBottomNav.tsx  # Phone bottom navigation bar (Wiki, Journal, Maps, Settings)
+    │           ├── MapsListView.tsx     # Dedicated full-screen Maps directory for phones
+    │           ├── WikiTreeSidebar.tsx  # Left sidebar / compact slide-over drawer & quick settings footer
+    │           ├── EntryWorkspace.tsx   # Entry view/edit workspace, Details drawer, save/cancel flow & split layout
+    │           ├── ParentTreeSelector.tsx # Hierarchical tree-view parent selector with filter & cycle prevention
+    │           ├── WikiEditor.tsx       # Tiptap WYSIWYG editor, [[ autocomplete, inline image paste/drop/upload
     │           ├── MapCanvas.tsx        # Leaflet CRS.Simple map, draggable/editable pins, anchored popovers
     │           ├── EntrySidePanel.tsx   # Collapsible draggable right panel: Map & aerated Related Web tabs
     │           ├── JournalView.tsx      # Session cards stream, session editor & collapsible References panel

@@ -10,6 +10,7 @@ import {
   Network,
   PanelRightClose,
   Upload,
+  X,
 } from 'lucide-react';
 import type { Entry, EntryContext, EntrySummary, MapPin } from '../types';
 import { MapCanvas } from './MapCanvas';
@@ -24,6 +25,7 @@ interface EntrySidePanelProps {
   entryPins: MapPin[];
   activeTab: SidePanelTab;
   uploadingMap: boolean;
+  isCompact?: boolean;
   onChangeTab: (tab: SidePanelTab) => void;
   onClose: () => void;
   onRequestUploadMap: () => void;
@@ -42,6 +44,7 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
   entryPins,
   activeTab,
   uploadingMap,
+  isCompact = false,
   onChangeTab,
   onClose,
   onRequestUploadMap,
@@ -112,10 +115,10 @@ export const EntrySidePanel: React.FC<EntrySidePanelProps> = ({
           type="button"
           className="btn btn-icon btn-ghost"
           onClick={onClose}
-          title="Collapse Side Panel"
-          aria-label="Collapse Side Panel"
+          title={isCompact ? 'Close Panel' : 'Collapse Side Panel'}
+          aria-label={isCompact ? 'Close Panel' : 'Collapse Side Panel'}
         >
-          <PanelRightClose size={15} />
+          {isCompact ? <X size={18} /> : <PanelRightClose size={15} />}
         </button>
       </div>
 

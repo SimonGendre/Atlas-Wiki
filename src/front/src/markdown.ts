@@ -14,6 +14,14 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function sanitizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^(?:javascript|vbscript|data:text\/html)/i.test(trimmed)) {
+    return '';
+  }
+  return escapeHtml(trimmed);
+}
+
 function renderInlineMarkdown(text: string, titleLookup?: Record<string, string>): string {
   // Collapse accidental spaces between a wikilink token and attached punctuation/possessives
   // (e.g. "[[entry:...|Lyra]] 's sister" -> "[[entry:...|Lyra]]'s sister").
@@ -34,7 +42,8 @@ function renderInlineMarkdown(text: string, titleLookup?: Record<string, string>
 
   // Inline images ![alt](url)
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt: string, url: string) => {
-    return `<img src="${url}" alt="${alt}" />`;
+    const safeUrl = sanitizeUrl(url.replace(/&amp;/g, '&').replace(/&quot;/g, '"'));
+    return safeUrl ? `<img src="${safeUrl}" alt="${alt}" />` : '';
   });
 
   // Inline code
@@ -172,7 +181,10 @@ export function markdownToHtml(md: string, titleLookup?: Record<string, string>)
     const imgOnly = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgOnly) {
       closeListsAndQuotes();
-      html.push(`<img src="${imgOnly[2]}" alt="${escapeHtml(imgOnly[1])}" />`);
+      const safeUrl = sanitizeUrl(imgOnly[2]);
+      if (safeUrl) {
+        html.push(`<img src="${safeUrl}" alt="${escapeHtml(imgOnly[1])}" />`);
+      }
       continue;
     }
 

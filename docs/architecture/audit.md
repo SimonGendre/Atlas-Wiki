@@ -54,5 +54,5 @@ Quick audit of code artefacts, duplicates, and architectural friction points to 
   - Tighten `withCORS` (`server.go`) instead of reflecting any `Origin` with `Allow-Credentials: true`.
   - Add `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff` when serving SVG assets (`maps.go`), and switch `serveAsset` to `http.ServeContent` for `ETag`/`Range`/`Content-Length`.
   - Add login rate limiting, HTTPS-aware `Secure` cookie flag, `http.MaxBytesReader` on JSON bodies, and a startup warning when `SESSION_SECRET` is auto-generated.
-  - Clean up orphaned upload files when detaching/replacing maps or deleting entries, and validate cross-world ID ownership on create/move/pin endpoints.
+  - Validate cross-world ID ownership on create/move/pin endpoints (unused/orphaned upload cleanup on boot, save, delete, and map replace/detach is now implemented in `asset_cleanup.go`).
   - Add composite SQLite indexes (`entries(world_id, parent_id, sort_order)`, `journals(world_id, session_num)`, `map_pins(world_id)`), add microsecond/random suffix to manual backup snapshot filenames to prevent 1-second collisions, and add a non-root user + `/healthz` `HEALTHCHECK` in `Dockerfile`.

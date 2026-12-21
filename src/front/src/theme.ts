@@ -323,4 +323,16 @@ export function applyAppearanceToDocument(appearance: AppearanceSettings): void 
   root.style.setProperty('--font-sans', sansOpt.stack);
   root.style.setProperty('--font-serif', serifOpt.stack);
   root.style.setProperty('--base-font-size', scaleOpt.sizeCss);
+
+  // Sync PWA / mobile browser status-bar chrome color with active theme surface
+  const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.content = bgElev;
+  }
+  const appleBarMeta = document.querySelector<HTMLMetaElement>(
+    'meta[name="apple-mobile-web-app-status-bar-style"]'
+  );
+  if (appleBarMeta) {
+    appleBarMeta.content = mode === 'dark' ? 'black-translucent' : 'default';
+  }
 }

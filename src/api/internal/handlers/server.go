@@ -131,6 +131,15 @@ func (s *Server) spaHandler() http.Handler {
 		}
 		if f, err := s.StaticFS.Open(cleaned); err == nil {
 			_ = f.Close()
+			switch {
+			case cleaned == "manifest.webmanifest":
+				w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
+			case cleaned == "sw.js" || cleaned == "index.html":
+				w.Header().Set("Cache-Control", "no-cache")
+			case strings.HasPrefix(cleaned, "assets/"):
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -141,6 +150,7 @@ func (s *Server) spaHandler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(indexBytes)
 	})
 }
