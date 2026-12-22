@@ -5,6 +5,7 @@ p3 make a whole world pdf export (headings for entries) links goes to the relate
     all [[wikilinks points to heading inside the document
     dosen't matter if the end pdf is very long, export it all in one document
     don't include Related Entries & References (it'll just clutter) -> links inside the text only
+    Replace settings>World Dashboard>backup world with "export world as PDF"
 Human todos:
 Create and add favicon
 Read the codebase and change what Antigravity did that I don't like (architecture level) 
