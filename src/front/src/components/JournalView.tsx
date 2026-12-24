@@ -73,7 +73,11 @@ export const JournalView: React.FC<JournalViewProps> = ({
     stageRef,
     startResize: startResizeRefs,
     resetPct: resetRefsPanelPct,
-  } = useSplitResize({ initialPct: 34, minPct: 22, maxPct: 55 });
+  } = useSplitResize({
+    initialPct: viewport.mode === 'tablet' ? 50 : 34,
+    minPct: viewport.mode === 'tablet' ? 32 : 22,
+    maxPct: viewport.mode === 'tablet' ? 92 : 55,
+  });
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -669,15 +673,32 @@ export const JournalView: React.FC<JournalViewProps> = ({
                 aria-orientation="vertical"
                 aria-label="Resize journal editor and references panel"
                 className={`split-resizer ${draggingRefs ? 'dragging' : ''}`}
-                onMouseDown={startResizeRefs}
+                onPointerDown={startResizeRefs}
                 onDoubleClick={resetRefsPanelPct}
                 title="Drag to resize • Double-click to reset"
               />
             )}
             <aside
               className={`global-map-panel journal-refs-panel ${viewport.isCompact ? 'side-panel-sheet' : ''}`}
-              style={viewport.isCompact ? undefined : { flexBasis: `${refsPanelPct}%` }}
+              style={
+                viewport.isPhone
+                  ? undefined
+                  : viewport.isCompact
+                    ? { width: `${refsPanelPct}%` }
+                    : { flexBasis: `${refsPanelPct}%` }
+              }
             >
+              {viewport.mode === 'tablet' && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize references panel"
+                  className={`side-sheet-resizer ${draggingRefs ? 'dragging' : ''}`}
+                  onPointerDown={startResizeRefs}
+                  onDoubleClick={resetRefsPanelPct}
+                  title="Drag to resize • Double-click to reset"
+                />
+              )}
               <div className="global-map-panel-bar">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 }}>
                   <Link2 size={14} style={{ color: 'var(--accent)' }} />

@@ -63,12 +63,13 @@ All API routes are served under `/api/v1`. Unless noted otherwise, endpoints req
 | `POST` | `/api/v1/worlds/{id}/assets` | Yes | Upload an image/asset (`multipart/form-data`, field `file`) up to `MAX_UPLOAD_MB` |
 | `GET` | `/api/v1/assets/{id}` | Yes | Serve the raw uploaded asset file with `Content-Type` and immutable private cache headers |
 
-### Full-Text Search & World Backup
+### Full-Text Search & World Exports
 
 | Method | Endpoint | Auth | Purpose |
 | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/worlds/{id}/search` | Yes | SQLite FTS5 prefix search + entry property search (`?q=...`, supports `key:value` and free-text property matching) |
 | `GET` | `/api/v1/worlds/{id}/export.zip` | Yes | Stream a full world backup ZIP (`wiki/` Markdown tree, `journals/`, `assets/`, `maps.json`) |
+| `GET` | `/api/v1/worlds/{id}/export.pdf` | Yes | Stream a complete world A4 PDF book with WikiTree Table of Contents, internal wikilinks/map pins, and chronological journals at the end (`?origin=...`) |
 
 ### Settings, Security & Database Backups
 
@@ -167,6 +168,10 @@ curl -b cookies.txt "http://localhost:8080/api/v1/worlds/world-starter/search?q=
 # Download print-ready A4 PDF of one entry (origin sets clickable hyperlink base URL)
 curl -b cookies.txt -o highspire.pdf \
   "http://localhost:8080/api/v1/entries/entry-highspire/export.pdf?origin=http://localhost:8080"
+
+# Download full world book PDF (WikiTree TOC, internal wikilinks, journals at the end)
+curl -b cookies.txt -o aethelgard-world.pdf \
+  "http://localhost:8080/api/v1/worlds/world-starter/export.pdf?origin=http://localhost:8080"
 
 # Download full world backup ZIP
 curl -b cookies.txt -o aethelgard-backup.zip \

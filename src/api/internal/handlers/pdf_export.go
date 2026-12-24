@@ -45,12 +45,75 @@ func resolveRequestOrigin(r *http.Request) string {
 	return scheme + "://" + host
 }
 
+func buildWorldURL(origin, worldID string) string {
+	return fmt.Sprintf("%s/?world=%s", origin, url.QueryEscape(worldID))
+}
+
 func buildEntryURL(origin, worldID, entryID string) string {
 	return fmt.Sprintf("%s/?world=%s&entry=%s", origin, url.QueryEscape(worldID), url.QueryEscape(entryID))
 }
 
 func buildJournalURL(origin, worldID, journalID string) string {
 	return fmt.Sprintf("%s/?world=%s&journal=%s", origin, url.QueryEscape(worldID), url.QueryEscape(journalID))
+}
+
+type pdfLinkTarget struct {
+	worldID       string
+	origin        string
+	internalLinks map[string]int
+}
+
+func (t pdfLinkTarget) writeEntryLink(
+	pdf *fpdf.Fpdf,
+	tr func(string) string,
+	lineH float64,
+	label string,
+	entryID string,
+	baseFont string,
+	baseStyle string,
+	baseSize float64,
+) {
+	if t.internalLinks != nil {
+		if linkID, ok := t.internalLinks[entryID]; ok && linkID > 0 {
+			pdf.SetFont(baseFont, "U", baseSize)
+			pdf.SetTextColor(47, 79, 208)
+			pdf.WriteLinkID(lineH, tr(label), linkID)
+			return
+		}
+		// Target does not exist in this exported world: render as plain text without external URL.
+		pdf.SetFont(baseFont, baseStyle, baseSize)
+		pdf.SetTextColor(28, 25, 23)
+		pdf.Write(lineH, tr(label))
+		return
+	}
+	pdf.SetFont(baseFont, "U", baseSize)
+	pdf.SetTextColor(47, 79, 208)
+	pdf.WriteLinkString(lineH, tr(label), buildEntryURL(t.origin, t.worldID, entryID))
+}
+
+func (t pdfLinkTarget) addEntryRectLink(pdf *fpdf.Fpdf, x, y, w, h float64, entryID string) {
+	if t.internalLinks != nil {
+		if linkID, ok := t.internalLinks[entryID]; ok && linkID > 0 {
+			pdf.Link(x, y, w, h, linkID)
+		}
+		return
+	}
+	pdf.LinkString(x, y, w, h, buildEntryURL(t.origin, t.worldID, entryID))
+}
+
+type pdfAssetResolver struct {
+	lookupAsset func(assetID string) (*models.Asset, error)
+	readBytes   func(asset *models.Asset) ([]byte, error)
+}
+
+func (s *Server) defaultPDFAssetResolver() pdfAssetResolver {
+	return pdfAssetResolver{
+		lookupAsset: s.fetchAsset,
+		readBytes: func(asset *models.Asset) ([]byte, error) {
+			diskPath := filepath.Join(s.Cfg.DataDir, "uploads", asset.WorldID, asset.Filename)
+			return os.ReadFile(diskPath)
+		},
+	}
 }
 
 func (s *Server) exportEntryPDF(w http.ResponseWriter, r *http.Request) {
@@ -387,6 +450,24 @@ func (s *Server) renderMarkdownToPDF(
 	origin string,
 	titleLookup map[string]string,
 ) {
+	s.renderMarkdownToPDFWithOptions(
+		pdf,
+		tr,
+		md,
+		pdfLinkTarget{worldID: worldID, origin: origin},
+		s.defaultPDFAssetResolver(),
+		titleLookup,
+	)
+}
+
+func (s *Server) renderMarkdownToPDFWithOptions(
+	pdf *fpdf.Fpdf,
+	tr func(string) string,
+	md string,
+	links pdfLinkTarget,
+	assets pdfAssetResolver,
+	titleLookup map[string]string,
+) {
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(md, "\r\n", "\n"), "\u00A0", " "), "\n")
 	inCode := false
 	var codeBuf []string
@@ -474,11 +555,11 @@ func (s *Server) renderMarkdownToPDF(
 		// Standalone Image ![alt](url)
 		if m := pdfImgLineRe.FindStringSubmatch(trimmed); len(m) == 3 {
 			if am := pdfAssetPathRe.FindStringSubmatch(m[2]); len(am) == 2 {
-				if asset, err := s.fetchAsset(am[1]); err == nil {
+				if asset, err := assets.lookupAsset(am[1]); err == nil && asset != nil {
 					if pdf.GetY() > 205 {
 						pdf.AddPage()
 					}
-					if _, ok := s.embedAssetImageRect(pdf, asset, 155, 95); ok {
+					if _, ok := embedAssetImageRectWithResolver(pdf, asset, assets, 155, 95); ok {
 						pdf.Ln(3)
 					}
 				}
@@ -494,7 +575,7 @@ func (s *Server) renderMarkdownToPDF(
 			pdf.SetX(26)
 			pdf.SetFont("Times", "I", 11)
 			pdf.SetTextColor(82, 78, 74)
-			writeInlineRichPDF(pdf, tr, quoteText, worldID, origin, titleLookup, 6, "Times", "I", 11)
+			writeInlineRichPDF(pdf, tr, quoteText, links, titleLookup, 6, "Times", "I", 11)
 			pdf.Ln(6)
 			endY := pdf.GetY()
 			pdf.SetLeftMargin(20)
@@ -513,7 +594,7 @@ func (s *Server) renderMarkdownToPDF(
 			pdf.SetTextColor(59, 91, 219)
 			pdf.Write(6, tr("- "))
 			pdf.SetX(26)
-			writeInlineRichPDF(pdf, tr, itemText, worldID, origin, titleLookup, 6, "Times", "", 11.5)
+			writeInlineRichPDF(pdf, tr, itemText, links, titleLookup, 6, "Times", "", 11.5)
 			pdf.Ln(6.2)
 			pdf.SetLeftMargin(20)
 			continue
@@ -529,14 +610,14 @@ func (s *Server) renderMarkdownToPDF(
 			pdf.SetTextColor(59, 91, 219)
 			pdf.Write(6, tr(prefix))
 			pdf.SetX(28)
-			writeInlineRichPDF(pdf, tr, itemText, worldID, origin, titleLookup, 6, "Times", "", 11.5)
+			writeInlineRichPDF(pdf, tr, itemText, links, titleLookup, 6, "Times", "", 11.5)
 			pdf.Ln(6.2)
 			pdf.SetLeftMargin(20)
 			continue
 		}
 
 		// Standard paragraph
-		writeInlineRichPDF(pdf, tr, trimmed, worldID, origin, titleLookup, 6.2, "Times", "", 11.5)
+		writeInlineRichPDF(pdf, tr, trimmed, links, titleLookup, 6.2, "Times", "", 11.5)
 		pdf.Ln(6.8)
 	}
 
@@ -549,8 +630,7 @@ func writeInlineRichPDF(
 	pdf *fpdf.Fpdf,
 	tr func(string) string,
 	text string,
-	worldID string,
-	origin string,
+	links pdfLinkTarget,
 	titleLookup map[string]string,
 	lineH float64,
 	baseFont string,
@@ -579,9 +659,7 @@ func writeInlineRichPDF(
 					label = targetID
 				}
 			}
-			pdf.SetFont(baseFont, "U", baseSize)
-			pdf.SetTextColor(47, 79, 208)
-			pdf.WriteLinkString(lineH, tr(label), buildEntryURL(origin, worldID, targetID))
+			links.writeEntryLink(pdf, tr, lineH, label, targetID, baseFont, baseStyle, baseSize)
 		} else if strings.HasPrefix(tok, "**") && strings.HasSuffix(tok, "**") {
 			pdf.SetFont(baseFont, "B", baseSize)
 			pdf.SetTextColor(24, 24, 27)
@@ -612,18 +690,29 @@ type pdfImageRect struct {
 }
 
 func (s *Server) embedAssetImageRect(pdf *fpdf.Fpdf, asset *models.Asset, maxW, maxH float64) (pdfImageRect, bool) {
+	return embedAssetImageRectWithResolver(pdf, asset, s.defaultPDFAssetResolver(), maxW, maxH)
+}
+
+func embedAssetImageRectWithResolver(
+	pdf *fpdf.Fpdf,
+	asset *models.Asset,
+	assets pdfAssetResolver,
+	maxW, maxH float64,
+) (pdfImageRect, bool) {
 	imgType := fpdfImageType(asset.MimeType, asset.Filename)
 	if imgType == "" {
 		return pdfImageRect{}, false
 	}
-	diskPath := filepath.Join(s.Cfg.DataDir, "uploads", asset.WorldID, asset.Filename)
-	data, err := os.ReadFile(diskPath)
-	if err != nil {
-		return pdfImageRect{}, false
-	}
 	opt := fpdf.ImageOptions{ImageType: imgType, ReadDpi: true}
 	name := "asset-" + asset.ID
-	info := pdf.RegisterImageOptionsReader(name, opt, bytes.NewReader(data))
+	info := pdf.GetImageInfo(name)
+	if info == nil {
+		data, err := assets.readBytes(asset)
+		if err != nil {
+			return pdfImageRect{}, false
+		}
+		info = pdf.RegisterImageOptionsReader(name, opt, bytes.NewReader(data))
+	}
 	if info == nil || pdf.Err() {
 		return pdfImageRect{}, false
 	}
@@ -651,6 +740,10 @@ func (s *Server) embedAssetImageRect(pdf *fpdf.Fpdf, asset *models.Asset, maxW, 
 }
 
 func drawMapPinsOnPDF(pdf *fpdf.Fpdf, rect pdfImageRect, worldID, origin string, pins []models.MapPin) {
+	drawMapPinsOnPDFWithLinks(pdf, rect, pdfLinkTarget{worldID: worldID, origin: origin}, pins)
+}
+
+func drawMapPinsOnPDFWithLinks(pdf *fpdf.Fpdf, rect pdfImageRect, links pdfLinkTarget, pins []models.MapPin) {
 	const (
 		outerRadius = 2.15
 		innerRadius = 1.55
@@ -674,8 +767,7 @@ func drawMapPinsOnPDF(pdf *fpdf.Fpdf, rect pdfImageRect, worldID, origin string,
 		pdf.Circle(px, py, innerRadius, "F")
 
 		if pin.TargetEntryID != nil && strings.TrimSpace(*pin.TargetEntryID) != "" {
-			targetURL := buildEntryURL(origin, worldID, strings.TrimSpace(*pin.TargetEntryID))
-			pdf.LinkString(px-hitRadius, py-hitRadius, hitRadius*2, hitRadius*2, targetURL)
+			links.addEntryRectLink(pdf, px-hitRadius, py-hitRadius, hitRadius*2, hitRadius*2, strings.TrimSpace(*pin.TargetEntryID))
 		}
 	}
 	pdf.SetLineWidth(0.2)

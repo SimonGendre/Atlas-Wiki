@@ -102,7 +102,11 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
     stageRef: globalStageRef,
     startResize: startSidePanelResize,
     resetPct: resetSidePanelPct,
-  } = useSplitResize({ initialPct: 44, minPct: 22, maxPct: 72 });
+  } = useSplitResize({
+    initialPct: viewport.mode === 'tablet' ? 56 : 44,
+    minPct: viewport.mode === 'tablet' ? 32 : 22,
+    maxPct: viewport.mode === 'tablet' ? 92 : 72,
+  });
 
   useEffect(() => {
     onDirtyChange(dirtyEntry);
@@ -964,15 +968,32 @@ export const EntryWorkspace: React.FC<EntryWorkspaceProps> = ({
               aria-orientation="vertical"
               aria-label="Resize editor and side panel"
               className={`split-resizer ${draggingSidePanel ? 'dragging' : ''}`}
-              onMouseDown={startSidePanelResize}
+              onPointerDown={startSidePanelResize}
               onDoubleClick={resetSidePanelPct}
               title="Drag to resize • Double-click to reset"
             />
           )}
           <aside
             className={`global-map-panel ${viewport.isCompact ? 'side-panel-sheet' : ''}`}
-            style={viewport.isCompact ? undefined : { flexBasis: `${sidePanelPct}%` }}
+            style={
+              viewport.isPhone
+                ? undefined
+                : viewport.isCompact
+                  ? { width: `${sidePanelPct}%` }
+                  : { flexBasis: `${sidePanelPct}%` }
+            }
           >
+            {viewport.mode === 'tablet' && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize side panel"
+                className={`side-sheet-resizer ${draggingSidePanel ? 'dragging' : ''}`}
+                onPointerDown={startSidePanelResize}
+                onDoubleClick={resetSidePanelPct}
+                title="Drag to resize • Double-click to reset"
+              />
+            )}
             <EntrySidePanel
               worldId={worldId}
               entry={activeEntry}

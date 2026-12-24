@@ -87,9 +87,10 @@ func (s *Server) Routes() http.Handler {
 	api.HandleFunc("POST /api/v1/worlds/{id}/assets", s.uploadAsset)
 	api.HandleFunc("GET /api/v1/assets/{id}", s.serveAsset)
 
-	// Search & World Backup ZIP
+	// Search & World Export (ZIP & Full-World PDF)
 	api.HandleFunc("GET /api/v1/worlds/{id}/search", s.searchWorld)
 	api.HandleFunc("GET /api/v1/worlds/{id}/export.zip", s.exportWorldZip)
+	api.HandleFunc("GET /api/v1/worlds/{id}/export.pdf", s.exportWorldPDF)
 
 	// Settings & Database Backups
 	api.HandleFunc("GET /api/v1/settings", s.getSettings)
