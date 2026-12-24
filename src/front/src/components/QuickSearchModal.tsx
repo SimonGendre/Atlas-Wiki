@@ -79,9 +79,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const showQuickList = query.trim() === '';
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop search-modal-backdrop" onClick={onClose}>
+      <div className="modal-card search-modal-card" onClick={(e) => e.stopPropagation()}>
         <div
+          className="search-modal-input-row"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -90,23 +91,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             borderBottom: '1px solid var(--border)',
           }}
         >
-          <Search size={16} style={{ color: 'var(--text-muted)' }} />
+          <Search size={16} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
           <input
             ref={inputRef}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search entries, journals, or properties (e.g. region:Highspire)..."
+            className="search-modal-input"
             style={{
               flex: 1,
+              minWidth: 0,
               border: 'none',
               outline: 'none',
               background: 'transparent',
-              fontSize: 15,
+              fontSize: 16,
             }}
           />
-          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose}>
-            <X size={15} />
+          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close search">
+            <X size={16} />
           </button>
         </div>
 
@@ -129,7 +132,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           </div>
         )}
 
-        <div style={{ maxHeight: 380, overflowY: 'auto', padding: 8 }}>
+        <div className="search-modal-results">
           {showQuickList ? (
             <>
               <div className="muted" style={{ fontSize: 11, padding: '4px 8px 6px' }}>

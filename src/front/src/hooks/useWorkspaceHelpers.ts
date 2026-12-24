@@ -1,6 +1,64 @@
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+export type ViewportMode = 'phone' | 'tablet' | 'desktop';
+
+export interface ViewportInfo {
+  mode: ViewportMode;
+  isPhone: boolean;
+  isCompact: boolean;
+  isTouch: boolean;
+}
+
+function readViewportInfo(): ViewportInfo {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return { mode: 'desktop', isPhone: false, isCompact: false, isTouch: false };
+  }
+  const isPhone = window.matchMedia('(max-width: 768px)').matches;
+  const isCompact = window.matchMedia('(max-width: 1024px)').matches;
+  const isTouch = window.matchMedia('(pointer: coarse)').matches;
+  const mode: ViewportMode = isPhone ? 'phone' : isCompact ? 'tablet' : 'desktop';
+  return { mode, isPhone, isCompact, isTouch };
+}
+
+/**
+ * Shared 3-tier responsive viewport hook synchronized with CSS breakpoints:
+ * - phone: <= 768px
+ * - tablet: 769px - 1024px
+ * - desktop: > 1024px
+ */
+export function useViewportMode(): ViewportInfo {
+  const [info, setInfo] = useState<ViewportInfo>(readViewportInfo);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+
+    const phoneMq = window.matchMedia('(max-width: 768px)');
+    const compactMq = window.matchMedia('(max-width: 1024px)');
+    const touchMq = window.matchMedia('(pointer: coarse)');
+
+    const update = () => {
+      const next = readViewportInfo();
+      setInfo((prev) =>
+        prev.mode === next.mode && prev.isTouch === next.isTouch ? prev : next
+      );
+    };
+
+    update();
+    phoneMq.addEventListener('change', update);
+    compactMq.addEventListener('change', update);
+    touchMq.addEventListener('change', update);
+
+    return () => {
+      phoneMq.removeEventListener('change', update);
+      compactMq.removeEventListener('change', update);
+      touchMq.removeEventListener('change', update);
+    };
+  }, []);
+
+  return info;
+}
+
 interface UseSplitResizeOptions {
   initialPct: number;
   minPct: number;

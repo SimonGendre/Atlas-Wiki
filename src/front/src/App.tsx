@@ -24,7 +24,10 @@ import { WikiTreeSidebar } from './components/WikiTreeSidebar';
 import { JournalView } from './components/JournalView';
 import { QuickSearchModal } from './components/QuickSearchModal';
 import { SettingsView } from './components/SettingsView';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { MapsListView } from './components/MapsListView';
 import { useDialog } from './components/DialogProvider';
+import { useViewportMode } from './hooks/useWorkspaceHelpers';
 
 function parseLocationParams() {
   const sp = new URLSearchParams(window.location.search);
@@ -58,6 +61,7 @@ function parseLocationParams() {
 
 export default function App() {
   const { confirm, notify } = useDialog();
+  const viewport = useViewportMode();
   const [appSettings, setAppSettings] = useState<AppSettings>(() => ({
     profile: DEFAULT_PROFILE,
     appearance: loadCachedAppearance(),
@@ -94,6 +98,16 @@ export default function App() {
   const [entryReloadNonce, setEntryReloadNonce] = useState(0);
   const [autoEditEntryId, setAutoEditEntryId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isEditingContent, setIsEditingContent] = useState(false);
+  const [openMapTrigger, setOpenMapTrigger] = useState(0);
+
+  // Close compact drawer automatically if viewport widens to desktop
+  useEffect(() => {
+    if (!viewport.isCompact && drawerOpen) {
+      setDrawerOpen(false);
+    }
+  }, [viewport.isCompact, drawerOpen]);
 
   useEffect(() => {
     applyAppearanceToDocument(appSettings.appearance);
@@ -315,7 +329,15 @@ export default function App() {
       (section === 'wiki' || section === 'maps') && nextSection !== 'wiki' && nextSection !== 'maps';
     const leavingJournalWorkspace = section === 'journals' && nextSection !== 'journals';
     if ((leavingEntryWorkspace || leavingJournalWorkspace) && !(await confirmDiscardUnsaved())) return;
+    setDrawerOpen(false);
     setSection(nextSection);
+  };
+
+  const handleOpenMapFromDirectory = async (entryId: string) => {
+    if ((section !== 'wiki' || entryId !== selectedEntryId) && !(await confirmDiscardUnsaved())) return;
+    setSection('wiki');
+    setSelectedEntryId(entryId);
+    setOpenMapTrigger((n) => n + 1);
   };
 
   const handleCreateEntry = async (parentId: string | null) => {
@@ -391,10 +413,14 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${viewport.isPhone && !isEditingContent ? 'has-mobile-nav' : ''}`}>
       <TopBar
         worlds={worlds}
         activeWorldId={activeWorldId}
+        isCompact={viewport.isCompact}
+        isPhone={viewport.isPhone}
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((o) => !o)}
         onGoHome={handleGoHome}
         onSelectWorld={handleSelectWorld}
         onOpenCreateWorld={() => setCreatingWorld(true)}
@@ -412,6 +438,11 @@ export default function App() {
           themeMode={appSettings.appearance.theme_mode}
           authDisabled={auth.auth_disabled}
           profile={appSettings.profile}
+          isCompact={viewport.isCompact}
+          isPhone={viewport.isPhone}
+          drawerOpen={drawerOpen}
+          onCloseDrawer={() => setDrawerOpen(false)}
+          onOpenCreateWorld={() => setCreatingWorld(true)}
           onSelectSection={handleSelectSection}
           onSelectEntry={handleSelectEntry}
           onSelectJournal={async (id) => {
@@ -439,6 +470,7 @@ export default function App() {
                 void loadJournals(activeWorldId);
               }}
               onDirtyChange={handleEntryDirtyChange}
+              onEditingChange={setIsEditingContent}
             />
           ) : (
             <main className="workspace" />
@@ -453,6 +485,13 @@ export default function App() {
                 activeWorld={worlds.find((w) => w.id === activeWorldId) || null}
                 entries={entries}
                 journalsCount={journals.length}
+                isCompact={viewport.isCompact}
+                themeMode={appSettings.appearance.theme_mode}
+                authDisabled={auth.auth_disabled}
+                onSelectTab={setSettingsTab}
+                onToggleTheme={handleToggleTheme}
+                onLogout={handleLogout}
+                onOpenCreateWorld={() => setCreatingWorld(true)}
                 onWorldUpdated={() => void loadWorlds()}
                 onWorldDeleted={async (deletedId) => {
                   const list = await api.listWorlds();
@@ -482,6 +521,11 @@ export default function App() {
               />
             </main>
           </div>
+        ) : viewport.isPhone && section === 'maps' ? (
+          <MapsListView
+            entries={entries}
+            onOpenMapEntry={(id) => void handleOpenMapFromDirectory(id)}
+          />
         ) : (
           <EntryWorkspace
             worldId={activeWorldId}
@@ -491,16 +535,28 @@ export default function App() {
             propertyKeys={propertyKeys}
             reloadNonce={entryReloadNonce}
             autoEditEntryId={autoEditEntryId}
+            openMapTrigger={openMapTrigger}
             onConsumeAutoEditEntry={handleConsumeAutoEditEntry}
+            onCreateChildEntry={(parentId) => void handleCreateEntry(parentId)}
             onEntriesChanged={handleEntriesChanged}
             onPropertyKeysChanged={handlePropertyKeysChanged}
             onEntryDeleted={handleEntryDeleted}
             onNavigateEntry={navigateToEntry}
             onOpenJournal={openJournal}
             onDirtyChange={handleEntryDirtyChange}
+            onEditingChange={setIsEditingContent}
           />
         )}
       </div>
+
+      {viewport.isPhone && !isEditingContent && (
+        <MobileBottomNav
+          section={section}
+          drawerOpen={drawerOpen}
+          onSelectSection={(sec) => void handleSelectSection(sec)}
+          onToggleTreeDrawer={() => setDrawerOpen((o) => !o)}
+        />
+      )}
 
       {creatingWorld && (
         <CreateWorldModal
