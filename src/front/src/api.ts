@@ -196,6 +196,8 @@ export const api = {
     request<SearchResult[]>(`/api/v1/worlds/${worldId}/search?q=${encodeURIComponent(q)}`),
   worldExportZipUrl: (worldId: string) =>
     `/api/v1/worlds/${encodeURIComponent(worldId)}/export.zip`,
+  worldPdfUrl: (worldId: string) =>
+    `/api/v1/worlds/${encodeURIComponent(worldId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
   entryPdfUrl: (entryId: string) =>
     `/api/v1/entries/${encodeURIComponent(entryId)}/export.pdf?origin=${encodeURIComponent(window.location.origin)}`,
   journalPdfUrl: (journalId: string) =>

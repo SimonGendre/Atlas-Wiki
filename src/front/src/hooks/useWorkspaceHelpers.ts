@@ -74,6 +74,8 @@ export function useSplitResize({ initialPct, minPct, maxPct }: UseSplitResizeOpt
   const [dragging, setDragging] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const boundsRef = useRef({ minPct, maxPct });
+  boundsRef.current = { minPct, maxPct };
 
   const stopDragging = useCallback(() => {
     if (cleanupRef.current) {
@@ -85,50 +87,87 @@ export function useSplitResize({ initialPct, minPct, maxPct }: UseSplitResizeOpt
   useEffect(() => stopDragging, [stopDragging]);
 
   const startResize = useCallback(
-    (ev: React.MouseEvent) => {
+    (ev: React.PointerEvent<HTMLElement>) => {
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
       ev.preventDefault();
       const stage = stageRef.current;
-      if (!stage) return;
+      const target = ev.currentTarget;
+      const pointerId = ev.pointerId;
 
       stopDragging();
       setDragging(true);
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
+      document.body.style.touchAction = 'none';
 
-      const onMove = (moveEv: MouseEvent) => {
-        const rect = stage.getBoundingClientRect();
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported (e.g. synthetic test events)
+      }
+
+      const updateFromClientX = (clientX: number) => {
+        const rect = stage
+          ? stage.getBoundingClientRect()
+          : { right: window.innerWidth, width: window.innerWidth };
         if (rect.width <= 0) return;
-        const rightPx = rect.right - moveEv.clientX;
-        const pct = Math.max(minPct, Math.min(maxPct, (rightPx / rect.width) * 100));
+        const { minPct: curMin, maxPct: curMax } = boundsRef.current;
+        const rightPx = rect.right - clientX;
+        const pct = Math.max(curMin, Math.min(curMax, (rightPx / rect.width) * 100));
         setPanelPct(pct);
+      };
+
+      const onMove = (moveEv: PointerEvent) => {
+        if (moveEv.pointerId !== pointerId) return;
+        updateFromClientX(moveEv.clientX);
       };
 
       const cleanup = () => {
         setDragging(false);
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
+        document.body.style.touchAction = '';
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onEnd);
+        window.removeEventListener('pointercancel', onEnd);
+        target.removeEventListener('lostpointercapture', onLostCapture);
+        try {
+          if (target.hasPointerCapture(pointerId)) {
+            target.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // Ignore release errors when element unmounted
+        }
       };
 
-      const onUp = () => {
+      const onEnd = (endEv: PointerEvent) => {
+        if (endEv.pointerId !== pointerId) return;
+        cleanup();
+        cleanupRef.current = null;
+      };
+
+      const onLostCapture = () => {
         cleanup();
         cleanupRef.current = null;
       };
 
       cleanupRef.current = cleanup;
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onEnd);
+      window.addEventListener('pointercancel', onEnd);
+      target.addEventListener('lostpointercapture', onLostCapture);
     },
-    [maxPct, minPct, stopDragging]
+    [stopDragging]
   );
 
   const resetPct = useCallback(() => {
     setPanelPct(initialPct);
   }, [initialPct]);
 
+  const clampedPanelPct = Math.max(minPct, Math.min(maxPct, panelPct));
+
   return {
-    panelPct,
+    panelPct: clampedPanelPct,
     dragging,
     stageRef,
     startResize,

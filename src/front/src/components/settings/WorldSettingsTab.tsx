@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, Check, Globe2, Save, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, FileDown, Globe2, Save, Trash2 } from 'lucide-react';
 import type { EntrySummary, World } from '../../types';
 import { api } from '../../api';
 
@@ -94,11 +94,11 @@ export const WorldSettingsTab: React.FC<WorldSettingsTabProps> = ({
           {activeWorld && (
             <a
               className="btn btn-sm"
-              href={api.worldExportZipUrl(activeWorld.id)}
+              href={api.worldPdfUrl(activeWorld.id)}
               style={{ textDecoration: 'none' }}
-              title="Download full world backup (Markdown, journals, assets, maps.json ZIP)"
+              title="Export the entire world (WikiTree TOC, all entries, maps, and session journals) as a single PDF"
             >
-              <Archive size={13} /> Backup World (ZIP)
+              <FileDown size={13} /> Export World as PDF
             </a>
           )}
         </div>
